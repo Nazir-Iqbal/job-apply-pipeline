@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import environ
+from celery.schedules import crontab
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -24,6 +25,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "core",
+    "collectors",
 ]
 
 MIDDLEWARE = [
@@ -72,8 +74,34 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://localhost:6379/0")
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_TASK_ROUTES = {"apply.*": {"queue": "apply"}}
-# Stages are added here as they are built (collectors in phase 1).
-CELERY_BEAT_SCHEDULE = {}
+CELERY_BEAT_SCHEDULE = {
+    "collect-jobs-every-morning": {
+        "task": "collectors.tasks.collect_all",
+        "schedule": crontab(hour=6, minute=0),
+    },
+}
+
+# Collectors
+COLLECT_DELAY_SECONDS = 1  # pause between companies, to be polite to the job-board APIs
+# Titles must contain one of these words to be stored (phase 2 does the real matching).
+COLLECT_TITLE_KEYWORDS = [
+    "engineer",
+    "engineering",
+    "developer",
+    "sde",
+    "software",
+    "backend",
+    "back-end",
+    "python",
+    "ai",
+    "ml",
+    "llm",
+    "genai",
+    "machine learning",
+    "applied scientist",
+    "mlops",
+    "platform",
+]
 
 # Guardrails from the HLD
 PIPELINE = {

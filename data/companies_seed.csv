@@ -1,0 +1,58 @@
+name,platform,board_token,priority,notes
+Anthropic,greenhouse,anthropic,1,5 engineering roles in India when added
+Atlan,ashby,atlan,1,3 engineering roles in India when added
+Coinbase,greenhouse,coinbase,1,4 engineering roles in India when added
+Databricks,greenhouse,databricks,1,28 engineering roles in India when added
+Druva,greenhouse,druva,1,6 engineering roles in India when added
+FamPay,lever,fampay,1,3 engineering roles in India when added
+GitLab,greenhouse,gitlab,1,7 engineering roles in India when added
+Harvey,ashby,harvey,1,5 engineering roles in India when added
+Meesho,lever,meesho,1,11 engineering roles in India when added
+Mindtickle,lever,mindtickle,1,6 engineering roles in India when added
+MongoDB,greenhouse,mongodb,1,35 engineering roles in India when added
+Okta,greenhouse,okta,1,70 engineering roles in India when added
+OpenAI,ashby,openai,1,3 engineering roles in India when added
+Paytm,lever,paytm,1,9 engineering roles in India when added
+Rubrik,greenhouse,rubrik,1,19 engineering roles in India when added
+Sarvam AI,ashby,sarvam,1,22 engineering roles in India when added
+Snowflake,ashby,snowflake,1,5 engineering roles in India when added
+SpotDraft,ashby,spotdraft,1,3 engineering roles in India when added
+Stripe,greenhouse,stripe,1,11 engineering roles in India when added
+Sumo Logic,greenhouse,sumologic,1,5 engineering roles in India when added
+Toast,greenhouse,toast,1,7 engineering roles in India when added
+Together AI,greenhouse,togetherai,1,5 engineering roles in India when added
+Twilio,greenhouse,twilio,1,9 engineering roles in India when added
+Zscaler,greenhouse,zscaler,1,49 engineering roles in India when added
+Airbnb,greenhouse,airbnb,2,2 engineering roles in India when added
+CRED,lever,cred,2,1 engineering roles in India when added
+Observe.AI,greenhouse,observeai,2,1 engineering roles in India when added
+AssemblyAI,greenhouse,assemblyai,3,no India roles when added; remote or relocation only
+Cloudflare,greenhouse,cloudflare,3,no India roles when added; remote or relocation only
+Cohere,ashby,cohere,3,no India roles when added; remote or relocation only
+Composio,ashby,composio,3,no India roles when added; remote or relocation only
+Datadog,greenhouse,datadog,3,no India roles when added; remote or relocation only
+Decagon,ashby,decagon,3,no India roles when added; remote or relocation only
+Deepgram,ashby,deepgram,3,no India roles when added; remote or relocation only
+Elastic,greenhouse,elastic,3,no India roles when added; remote or relocation only
+ElevenLabs,ashby,elevenlabs,3,no India roles when added; remote or relocation only
+Figma,greenhouse,figma,3,no India roles when added; remote or relocation only
+Grafana Labs,greenhouse,grafanalabs,3,no India roles when added; remote or relocation only
+Intercom,greenhouse,intercom,3,no India roles when added; remote or relocation only
+LangChain,ashby,langchain,3,no India roles when added; remote or relocation only
+Linear,ashby,linear,3,no India roles when added; remote or relocation only
+Mercor,ashby,mercor,3,no India roles when added; remote or relocation only
+Modal,ashby,modal,3,no India roles when added; remote or relocation only
+Notion,ashby,notion,3,no India roles when added; remote or relocation only
+Perplexity,ashby,perplexity,3,no India roles when added; remote or relocation only
+Pinecone,ashby,pinecone,3,no India roles when added; remote or relocation only
+PostHog,ashby,posthog,3,no India roles when added; remote or relocation only
+Ramp,ashby,ramp,3,no India roles when added; remote or relocation only
+Replit,ashby,replit,3,no India roles when added; remote or relocation only
+Scale AI,greenhouse,scaleai,3,no India roles when added; remote or relocation only
+Sentry,ashby,sentry,3,no India roles when added; remote or relocation only
+Sierra,ashby,sierra,3,no India roles when added; remote or relocation only
+Supabase,ashby,supabase,3,no India roles when added; remote or relocation only
+Synthesia,ashby,synthesia,3,no India roles when added; remote or relocation only
+Vercel,greenhouse,vercel,3,no India roles when added; remote or relocation only
+Weaviate,ashby,weaviate,3,no India roles when added; remote or relocation only
+Writer,ashby,writer,3,no India roles when added; remote or relocation only

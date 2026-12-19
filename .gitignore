@@ -16,6 +16,7 @@ screenshots/
 media/
 staticfiles/
 *.sqlite3
+celerybeat-schedule*
 
 # Editors / OS
 .vscode/
