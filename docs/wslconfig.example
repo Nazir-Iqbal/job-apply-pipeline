@@ -1,0 +1,6 @@
+# Copy to C:\Users\<you>\.wslconfig, then run `wsl --shutdown` in PowerShell.
+# Sized for the 24 GB RAM / 16-thread laptop (see HLD: Laptop setup).
+[wsl2]
+memory=14GB
+processors=12
+swap=8GB

@@ -1,0 +1,55 @@
+# Postgres, Redis, Django admin, Celery worker and beat.
+# Memory limits follow the HLD's laptop setup (about 3.5 GB in total).
+# The Playwright apply worker (phase 4) runs directly in WSL, not here.
+
+x-app: &app
+  build: .
+  env_file: .env
+  volumes:
+    - .:/app
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_started
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    env_file: .env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 1g
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    mem_limit: 256m
+
+  web:
+    <<: *app
+    command: sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
+    ports:
+      - "8000:8000"
+    mem_limit: 512m
+
+  worker:
+    <<: *app
+    command: celery -A config worker -l info --concurrency 4 -Q celery
+    mem_limit: 1536m
+
+  beat:
+    <<: *app
+    command: celery -A config beat -l info
+    mem_limit: 256m
+
+volumes:
+  pgdata:

@@ -1,0 +1,23 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Local data the pipeline creates
+browser_profile/
+resumes/
+screenshots/
+media/
+staticfiles/
+*.sqlite3
+
+# Editors / OS
+.vscode/
+.idea/
+*:Zone.Identifier

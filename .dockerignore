@@ -1,0 +1,11 @@
+.git
+.venv
+venv
+.env
+__pycache__
+.pytest_cache
+.ruff_cache
+browser_profile
+resumes
+screenshots
+*.sqlite3
