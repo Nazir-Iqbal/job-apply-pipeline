@@ -4,7 +4,7 @@ Personal pipeline that collects Python AI engineer and backend jobs, scores them
 prepares applications for one-click review, submits them and tracks replies. Runs on my WSL laptop.
 
 Built in phases (no fixed dates): 0 Setup · 1 Collect · 2 Score and review · 3 Compare models ·
-4 Apply · 5 Track and digest. Done: **phases 0 and 1**.
+4 Apply · 5 Track and digest. Done: **phases 0, 1 and 2**.
 
 ## Run it
 
@@ -34,6 +34,35 @@ docker compose exec web python manage.py find_board razorpay --csv  # rows for d
 ```
 
 Add companies by appending rows to `data/companies_seed.csv` and running `load_companies` again.
+
+## Scoring and the review console
+
+After each successful collection, `matching.tasks.score_jobs` runs three steps:
+
+1. **Rules** drop titles that are not Python AI or backend roles, senior or staff titles, titles
+   naming another language, and jobs asking for more than 3 years or paying under 10 LPA.
+2. **Embeddings** (bge-small via fastembed, on the laptop) measure similarity to the profile.
+3. **Gemini** scores the best matches 0–100 with reasons, red flags and a resume version. India
+   jobs go first, each company gets at most 5 calls a run, and the free tier is paced to
+   60 calls a day (`SCORE_DAILY_LLM_CAP`). Jobs not reached wait for the next run.
+
+Open **Review queue** in the admin each morning: jobs scoring 60+, best first. Approve, skip or
+block the company. Approved jobs appear under **Applications**; after applying by hand, use
+"Mark as applied".
+
+Private inputs live in the gitignored `resumes/` folder and are loaded with
+`docker compose exec web python manage.py load_profile`:
+
+- `profile.json`: skills and experience sent to the LLM (no contact details)
+- `answers.json`: standard form answers (empty answer = hand the form to me)
+- `Nazir_Iqbal_Resume_<Role>.pdf`: one PDF per resume version
+
+```bash
+docker compose exec web python manage.py score --cap 30   # score now, at most 30 LLM calls
+```
+
+The LLM model is set by `LLM_SCORE_MODEL` (default `gemini-3.5-flash-lite`) and the key by
+`GEMINI_API_KEY` in `.env`.
 
 ## Develop and test
 

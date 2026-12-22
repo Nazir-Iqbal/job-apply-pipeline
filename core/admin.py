@@ -34,6 +34,15 @@ class ApplicationAdmin(admin.ModelAdmin):
     search_fields = ["job__title", "job__company__name"]
     readonly_fields = ["submitted_at", "last_reply_at"]
     inlines = [ApplicationEventInline]
+    actions = ["mark_applied"]
+
+    @admin.action(description="Mark as applied (by hand)")
+    def mark_applied(self, request, queryset):
+        done = 0
+        for app in queryset.filter(status__in=[Application.Status.APPROVED, "needs_human"]):
+            app.move_to(Application.Status.SUBMITTED, note="Applied by hand")
+            done += 1
+        self.message_user(request, f"Marked {done} application(s) as submitted.")
 
 
 @admin.register(PipelineRun)

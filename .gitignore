@@ -17,6 +17,7 @@ media/
 staticfiles/
 *.sqlite3
 celerybeat-schedule*
+.cache/
 
 # Editors / OS
 .vscode/

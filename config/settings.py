@@ -26,6 +26,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "core",
     "collectors",
+    "matching",
 ]
 
 MIDDLEWARE = [
@@ -103,6 +104,30 @@ COLLECT_TITLE_KEYWORDS = [
     "platform",
 ]
 
+# Scoring (phase 2)
+SCORE_AFTER_COLLECT = True  # queue matching.tasks.score_jobs when a collection succeeds
+PRIVATE_DIR = BASE_DIR / "resumes"  # gitignored: resume PDFs, profile.json, answers.json
+DEFAULT_RESUME_VARIANT = "ai_engineer"
+FASTEMBED_CACHE_DIR = BASE_DIR / ".cache" / "fastembed"
+SCORING = {
+    "MAX_EXP_MIN": 3,  # drop jobs asking for more than this many years as a minimum
+    "MIN_EXP_MAX": 2,  # drop jobs whose stated range tops out below 2 years
+    "MIN_SALARY_LPA": 10,  # drop jobs whose stated pay tops out below this
+    # bge-small similarities to the profile cluster between 0.67 and 0.79 (Dec 2026 data), so
+    # the floor only trims the bottom tail; ranking and the LLM do the real selection.
+    "MIN_SIMILARITY": 0.68,
+    "INDIA_BOOST": 0.05,  # added to similarity for India locations when ordering LLM calls
+    "PER_COMPANY_PER_RUN": 5,  # stops one company's near-identical postings using the quota
+    "DAILY_LLM_CAP": env.int("SCORE_DAILY_LLM_CAP", default=60),
+    "REVIEW_MIN_SCORE": 60,  # LLM score needed to appear in the review console
+}
+
+# LLM
+LLM_PROVIDER = env("LLM_PROVIDER", default="gemini")
+GEMINI_API_KEY = env("GEMINI_API_KEY", default="")
+LLM_SCORE_MODEL = env("LLM_SCORE_MODEL", default="gemini-3.5-flash-lite")
+LLM_MIN_INTERVAL_SECONDS = env.float("LLM_MIN_INTERVAL_SECONDS", default=4.0)  # free-tier pacing
+
 # Guardrails from the HLD
 PIPELINE = {
     "DAILY_APPLY_CAP": env("DAILY_APPLY_CAP"),
@@ -115,4 +140,5 @@ LOGGING = {
     "disable_existing_loggers": False,
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": "INFO"},
+    "loggers": {"httpx": {"level": "WARNING"}},
 }

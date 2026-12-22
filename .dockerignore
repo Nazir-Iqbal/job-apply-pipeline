@@ -9,3 +9,4 @@ browser_profile
 resumes
 screenshots
 *.sqlite3
+.cache

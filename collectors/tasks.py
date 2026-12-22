@@ -55,4 +55,8 @@ def collect_all() -> dict:
             counts["errors"] = errors
         if companies and len(errors) == len(companies):
             raise RuntimeError(f"all {len(companies)} companies failed")
+    if settings.SCORE_AFTER_COLLECT:
+        from matching.tasks import score_jobs
+
+        score_jobs.delay()
     return dict(counts)

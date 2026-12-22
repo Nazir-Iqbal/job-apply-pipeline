@@ -165,8 +165,9 @@ class Application(TimeStamped):
 
 _S = Application.Status
 # Status flow from the HLD. Skipped, rejected and offer are final.
+# queued -> approved is allowed for jobs approved in review before drafting exists (phase 2).
 ALLOWED_TRANSITIONS = {
-    _S.QUEUED: {_S.DRAFTED, _S.SKIPPED},
+    _S.QUEUED: {_S.DRAFTED, _S.APPROVED, _S.SKIPPED},
     _S.DRAFTED: {_S.DRAFTED, _S.APPROVED, _S.SKIPPED},
     _S.APPROVED: {_S.SUBMITTED, _S.NEEDS_HUMAN, _S.SKIPPED},
     _S.NEEDS_HUMAN: {_S.APPROVED, _S.SUBMITTED, _S.SKIPPED},

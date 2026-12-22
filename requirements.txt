@@ -6,3 +6,4 @@ redis==8.2.1
 # kombu's Redis transport imports packaging, which python:3.12-slim lacks
 packaging==26.4
 httpx==0.29.0
+fastembed==0.10.0
