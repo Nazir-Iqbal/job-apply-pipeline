@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.db.models import OuterRef, Subquery
 
 from .models import Application, ApplicationEvent, Company, Job, PipelineRun
 
@@ -29,12 +30,33 @@ class ApplicationEventInline(admin.TabularInline):
 
 @admin.register(Application)
 class ApplicationAdmin(admin.ModelAdmin):
-    list_display = ["job", "status", "mode", "resume_variant", "submitted_at", "updated_at"]
-    list_filter = ["status", "mode", "resume_variant"]
+    list_display = [
+        "job",
+        "status",
+        "agent_state",
+        "reason",
+        "resume_variant",
+        "submitted_at",
+        "updated_at",
+    ]
+    list_filter = ["status", "agent_state", "mode", "resume_variant"]
     search_fields = ["job__title", "job__company__name"]
     readonly_fields = ["submitted_at", "last_reply_at"]
     inlines = [ApplicationEventInline]
     actions = ["mark_applied"]
+
+    def get_queryset(self, request):
+        last = ApplicationEvent.objects.filter(application=OuterRef("pk")).order_by("-at")
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(last_note=Subquery(last.values("note")[:1]))
+            .select_related("job__company")
+        )
+
+    @admin.display(description="Latest note (why it's not applied)")
+    def reason(self, obj):
+        return obj.agent_note or obj.last_note or ""
 
     @admin.action(description="Mark as applied (by hand)")
     def mark_applied(self, request, queryset):

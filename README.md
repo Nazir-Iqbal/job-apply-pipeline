@@ -92,6 +92,16 @@ the CAPTCHA and press Submit; when the confirmation page shows, the job is marke
 leaves the list. **Mark applied** and **Skip** handle the rest by hand. Closing the window stops
 the helper.
 
+**Apply to all automatically** fills and submits every job in the list, within the daily, hourly
+and per-company limits (jobs over a limit wait, with a note). A job it can't finish, because a
+required question has no answer or a CAPTCHA puzzle blocks the submit, moves to **Needs you**
+with the reason and its tab left open; finish it there and it is marked applied the same way.
+CAPTCHAs are never solved by the pipeline.
+
+Every admin page has links to the Dashboard, Apply page, Review queue, Applications and the
+applications that still need you. The Applications list shows each one's browser state and
+latest note.
+
 Batch modes from the terminal:
 
 ```bash

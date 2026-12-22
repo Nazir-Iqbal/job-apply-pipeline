@@ -135,3 +135,34 @@ def test_serve_fills_requested_form_and_sees_submit(setup):
     setup.refresh_from_db()
     assert setup.status == Application.Status.SUBMITTED and setup.agent_state == ""
     assert tabs == {} and "submitted" in lines[0]
+
+
+def run_serve(app, auto=True):
+    app.set_agent(Application.Agent.AUTO if auto else Application.Agent.REQUESTED)
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context()
+        ctx.route(
+            "https://job-boards.greenhouse.io/**",
+            lambda r: r.fulfill(body=FORM, content_type="text/html"),
+        )
+        tabs = {}
+        lines = serve_once(ctx, tabs, AnswerBook(), FakeDrafter(), {"name": "x"})
+        browser.close()
+        connections.close_all()
+    app.refresh_from_db()
+    return lines, tabs
+
+
+def test_serve_auto_submits_complete_form(setup):
+    Answer.objects.filter(key="ref").update(answer="Not listed")
+    lines, tabs = run_serve(setup)
+    assert setup.status == Application.Status.SUBMITTED and setup.agent_state == ""
+    assert tabs == {} and "submitted automatically" in lines[0]
+
+
+def test_serve_auto_hands_over_unanswered_form(setup):
+    lines, tabs = run_serve(setup)  # the referee question has no answer
+    assert setup.status == Application.Status.NEEDS_HUMAN
+    assert setup.agent_state == "open" and "referee" in setup.agent_note.lower()
+    assert setup.pk in tabs  # left open for Nazir to finish

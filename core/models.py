@@ -136,6 +136,7 @@ class Application(TimeStamped):
 
         IDLE = "", "-"
         REQUESTED = "requested", "Waiting for the browser helper"
+        AUTO = "auto", "Queued to apply automatically"
         FILLING = "filling", "Filling the form"
         OPEN = "open", "Ready in the browser: finish and submit"
         FAILED = "failed", "Could not fill"

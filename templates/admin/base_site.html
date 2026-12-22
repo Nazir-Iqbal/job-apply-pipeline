@@ -1,0 +1,21 @@
+{% extends "admin/base_site.html" %}
+{% comment %}Django's own base_site.html, plus links between the pipeline's pages.{% endcomment %}
+{% block extrastyle %}{{ block.super }}
+<style>
+  #header { flex-wrap: wrap; }
+  #pipeline-nav { flex-basis: 100%; display: flex; gap: 18px; padding: 8px 0 2px; font-size: 13px; }
+  #pipeline-nav a { color: var(--header-link-color); opacity: .85; }
+  #pipeline-nav a.on, #pipeline-nav a:hover { opacity: 1; text-decoration: underline; }
+</style>
+{% endblock %}
+{% block nav-global %}{% if has_permission %}
+{% url 'dashboard' as dash %}{% url 'apply_queue' as apply %}
+{% url 'admin:matching_reviewitem_changelist' as review %}{% url 'admin:core_application_changelist' as apps %}
+<nav id="pipeline-nav">
+  <a href="{{ dash }}" {% if request.path == dash %}class="on"{% endif %}>Dashboard</a>
+  <a href="{{ apply }}" {% if request.path == apply %}class="on"{% endif %}>Apply</a>
+  <a href="{{ review }}" {% if request.path == review %}class="on"{% endif %}>Review queue</a>
+  <a href="{{ apps }}" {% if request.path == apps %}class="on"{% endif %}>Applications</a>
+  <a href="{{ apps }}?status__exact=needs_human">Not applied (needs you)</a>
+</nav>
+{% endif %}{% endblock %}

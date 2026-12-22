@@ -250,33 +250,55 @@ APPLY_PAGE = "http://localhost:8000/admin/apply/"
 
 
 def serve_once(ctx: BrowserContext, tabs: dict, book, drafter, profile) -> list[str]:
-    """One pass of the browser helper: open forms requested on the Apply page, and mark the
-    application submitted when its tab shows the confirmation. Returns lines to print."""
+    """One pass of the browser helper. Opens the forms requested on the Apply page: "Open &
+    autofill" fills and leaves Submit to Nazir; "Apply to all automatically" also presses Submit.
+    Forms it can't finish stay open with the reason and move to "needs human". A tab showing the
+    confirmation page marks its application submitted. Returns lines to print."""
     lines = []
     requested = Application.objects.filter(
-        agent_state=A.REQUESTED, status__in=(S.APPROVED, S.NEEDS_HUMAN)
+        agent_state__in=(A.REQUESTED, A.AUTO), status__in=(S.APPROVED, S.NEEDS_HUMAN)
     ).select_related("job__company")
     for app in requested:
         name = f"{app.job.company.name} | {app.job.title}"
+        auto = app.agent_state == A.AUTO
         url = application_url(app.job)
-        reason = "this platform's forms are not automated" if url is None else blocked_reason(app)
-        if reason:
-            app.set_agent(A.FAILED, reason)
-            lines.append(f"- {name}: not opened, {reason}")
+        if url is None:
+            _hand_over(app, A.FAILED, "This platform's forms are not automated: apply on the site")
+            lines.append(f"- {name}: not automated, apply on the site")
+            continue
+        if reason := blocked_reason(app):  # stays queued until the limit allows it
+            if app.agent_note != f"Waiting: {reason}":
+                app.set_agent(app.agent_state, f"Waiting: {reason}")
             continue
         app.set_agent(A.FILLING)
         try:
             page, filled = open_and_fill(ctx, app, url, book, drafter, profile)
         except Exception as exc:
             log.exception("could not fill application %s", app.pk)
-            app.set_agent(A.FAILED, str(exc))
+            _hand_over(app, A.FAILED, f"Could not fill the form: {exc}")
             lines.append(f"- {name}: could not fill ({str(exc)[:80]})")
             continue
         missing = "; ".join(filled.missing)
-        app.set_agent(A.OPEN, f"Still to answer: {missing}" if missing else "")
-        page.bring_to_front()
+        if auto and not missing:
+            forms.submit_button(page).click()
+            if wait_for(page, forms.submitted, settings.APPLY["SUCCESS_WAIT_SECONDS"]):
+                app.screenshot_path = screenshot(page, app, "submitted")
+                app.save(update_fields=["screenshot_path", "updated_at"])
+                app.move_to(S.SUBMITTED, note="Submitted automatically from the Apply page")
+                app.set_agent(A.IDLE)
+                page.close()
+                lines.append(f"- {name}: submitted automatically")
+                continue
+            note = "Submit didn't go through (probably a CAPTCHA puzzle): finish it in its tab"
+        else:
+            note = f"Still to answer: {missing}" if missing else ""
+        if auto:
+            _hand_over(app, A.OPEN, note)
+        else:
+            app.set_agent(A.OPEN, note)
+            page.bring_to_front()
         tabs[app.pk] = page
-        lines.append(f"- {name}: filled, finish it in the browser")
+        lines.append(f"- {name}: {note or 'filled, finish it in the browser'}")
 
     for pk, page in list(tabs.items()):
         app = Application.objects.select_related("job__company").get(pk=pk)
@@ -294,10 +316,17 @@ def serve_once(ctx: BrowserContext, tabs: dict, book, drafter, profile) -> list[
     return lines
 
 
+def _hand_over(app: Application, state: str, note: str):
+    """Leave this one for Nazir: it shows under "Needs you" with the reason."""
+    if app.status == S.APPROVED:
+        app.move_to(S.NEEDS_HUMAN, note=note)
+    app.set_agent(state, note)
+
+
 def serve(drafter=None):
     """Keep one browser open with the Apply page in its first tab, and fill forms on request."""
-    # States left behind by a helper that was stopped mid-way.
-    Application.objects.exclude(agent_state__in=(A.IDLE, A.FAILED)).update(
+    # States left behind by a helper that was stopped mid-way (queued requests are kept).
+    Application.objects.filter(agent_state__in=(A.FILLING, A.OPEN)).update(
         agent_state=A.IDLE, agent_note=""
     )
     book, profile = AnswerBook(), CandidateProfile.load()

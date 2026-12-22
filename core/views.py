@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.admin.views.decorators import staff_member_required
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, OuterRef, Q, Subquery
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -11,7 +11,7 @@ from django.utils import timezone
 from apply.platforms import application_url
 from matching.scoring import review_queryset
 
-from .models import Application, Job, PipelineRun
+from .models import Application, ApplicationEvent, Job, PipelineRun
 
 INDIA = Q(
     location__iregex=r"india|bengaluru|bangalore|pune|mumbai|hyderabad|chennai|gurgaon|"
@@ -75,34 +75,60 @@ TO_APPLY = (S.APPROVED, S.NEEDS_HUMAN)
 @staff_member_required
 def apply_queue(request):
     """Jobs to apply to. "Open & autofill" asks the browser helper (`bin/apply --mode serve`) to
-    open and fill the form; the helper marks it applied once the confirmation page shows."""
+    open and fill one form; "Apply to all automatically" also has it press Submit. The helper
+    marks an application applied once its confirmation page shows."""
+    Agent = Application.Agent
     if request.method == "POST":
-        app = get_object_or_404(Application, pk=request.POST.get("id"), status__in=TO_APPLY)
         action = request.POST.get("action")
+        if action == "auto_all":
+            idle = Application.objects.filter(
+                status__in=TO_APPLY, agent_state__in=(Agent.IDLE, Agent.FAILED)
+            ).select_related("job__company")
+            for app in idle:
+                if application_url(app.job) is not None:
+                    app.set_agent(Agent.AUTO)
+            return redirect("apply_queue")
+        app = get_object_or_404(Application, pk=request.POST.get("id"), status__in=TO_APPLY)
         if action == "open":
-            app.set_agent(Application.Agent.REQUESTED)
+            app.set_agent(Agent.REQUESTED)
         elif action == "applied":
             app.move_to(S.SUBMITTED, note="Marked as applied on the Apply page")
-            app.set_agent(Application.Agent.IDLE)
+            app.set_agent(Agent.IDLE)
         elif action == "skip":
             app.move_to(S.SKIPPED, note="Skipped on the Apply page")
-            app.set_agent(Application.Agent.IDLE)
+            app.set_agent(Agent.IDLE)
         return redirect("apply_queue")
 
+    last_note = ApplicationEvent.objects.filter(application=OuterRef("pk")).order_by("-at")
     apps = (
         Application.objects.filter(status__in=TO_APPLY)
         .select_related("job__company", "job__score")
+        .annotate(last_note=Subquery(last_note.values("note")[:1]))
         .order_by(F("job__score__llm_score").desc(nulls_last=True), "created_at")
     )
     if request.GET.get("format") == "json":  # polled by the page to refresh the states
         return JsonResponse(
-            {str(a.pk): [a.get_agent_state_display(), a.agent_state, a.agent_note] for a in apps}
+            {
+                str(a.pk): [a.status, a.get_agent_state_display(), a.agent_state, a.agent_note]
+                for a in apps
+            }
         )
     today = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = [(a, application_url(a.job) is not None) for a in apps]
     context = {
         **admin.site.each_context(request),
         "title": "Apply",
-        "rows": [(a, application_url(a.job) is not None) for a in apps],
+        "sections": [
+            (
+                "Needs you",
+                "Not applied: the reason is next to each job.",
+                [r for r in rows if r[0].status == S.NEEDS_HUMAN],
+            ),
+            ("Ready to apply", "", [r for r in rows if r[0].status == S.APPROVED]),
+        ],
+        "automatable": sum(
+            1 for a, ok in rows if ok and a.agent_state in (Agent.IDLE, Agent.FAILED)
+        ),
         "sent_today": Application.objects.filter(submitted_at__gte=today).count(),
         "cap": settings.PIPELINE["DAILY_APPLY_CAP"],
     }
