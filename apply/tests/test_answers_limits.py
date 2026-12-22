@@ -1,4 +1,3 @@
-
 import pytest
 
 from apply.answers import AnswerBook, looks_like_open_question
