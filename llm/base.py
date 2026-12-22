@@ -40,9 +40,18 @@ class ScoreResult:
     tokens_out: int | None = None
 
 
+@dataclass
+class DraftResult:
+    answer: str
+    answerable: bool
+    model: str = ""
+
+
 class LLMClient(Protocol):
     name: str
 
     def score_job(
         self, job: JobInput, profile: dict, variants: dict[str, str], default_variant: str
     ) -> ScoreResult: ...
+
+    def draft_answer(self, question: str, job: JobInput, profile: dict) -> DraftResult: ...

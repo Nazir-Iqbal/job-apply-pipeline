@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Run the apply step on the laptop (it needs a visible browser, so it runs outside Docker)
+# against the Postgres that Docker Compose publishes on port 5433.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+set -a; source .env; set +a
+export DATABASE_URL="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@localhost:5433/${POSTGRES_DB}"
+exec .venv/bin/python manage.py apply "$@"

@@ -33,11 +33,17 @@ class Command(BaseCommand):
         CandidateProfile.objects.create(data=profile)
 
         answers = json.loads((folder / "answers.json").read_text())["answers"]
-        for a in answers:
+        for position, a in enumerate(answers):
             Answer.objects.update_or_create(
                 key=a["key"],
-                defaults={"label": a["label"], "answer": a["answer"], "patterns": a["patterns"]},
+                defaults={
+                    "label": a["label"],
+                    "answer": a["answer"],
+                    "patterns": a["patterns"],
+                    "position": position,
+                },
             )
+        Answer.objects.exclude(key__in=[a["key"] for a in answers]).delete()
 
         found = []
         for pdf in sorted(folder.glob(f"{PREFIX}*.pdf")):

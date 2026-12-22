@@ -27,6 +27,7 @@ INSTALLED_APPS = [
     "core",
     "collectors",
     "matching",
+    "apply",
 ]
 
 MIDDLEWARE = [
@@ -126,6 +127,7 @@ SCORING = {
 LLM_PROVIDER = env("LLM_PROVIDER", default="gemini")
 GEMINI_API_KEY = env("GEMINI_API_KEY", default="")
 LLM_SCORE_MODEL = env("LLM_SCORE_MODEL", default="gemini-3.5-flash-lite")
+LLM_DRAFT_MODEL = env("LLM_DRAFT_MODEL", default="gemini-3.5-flash-lite")
 LLM_MIN_INTERVAL_SECONDS = env.float("LLM_MIN_INTERVAL_SECONDS", default=4.0)  # free-tier pacing
 
 # Guardrails from the HLD
@@ -133,6 +135,17 @@ PIPELINE = {
     "DAILY_APPLY_CAP": env("DAILY_APPLY_CAP"),
     "HOURLY_APPLY_CAP": env("HOURLY_APPLY_CAP"),
     "APPLY_KILL_SWITCH": env("APPLY_KILL_SWITCH"),
+}
+
+# Phase 4: filling and submitting application forms (runs on the laptop, not in Docker)
+APPLY = {
+    "AUTO_SUBMIT": env.bool("APPLY_AUTO_SUBMIT", default=False),  # auto mode is opt-in
+    "REVIEW_TIMEOUT_SECONDS": 900,  # how long review mode waits for you to press Submit
+    "SUCCESS_WAIT_SECONDS": 45,
+    "AUTO_GAP_SECONDS": 60,  # pause between auto submissions
+    "MAX_PER_COMPANY_30D": 2,
+    "BROWSER_PROFILE_DIR": BASE_DIR / "browser_profile",
+    "SCREENSHOT_DIR": BASE_DIR / "screenshots",
 }
 
 LOGGING = {

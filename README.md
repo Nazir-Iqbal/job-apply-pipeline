@@ -4,7 +4,7 @@ Personal pipeline that collects Python AI engineer and backend jobs, scores them
 prepares applications for one-click review, submits them and tracks replies. Runs on my WSL laptop.
 
 Built in phases (no fixed dates): 0 Setup · 1 Collect · 2 Score and review · 3 Compare models ·
-4 Apply · 5 Track and digest. Done: **phases 0, 1 and 2**.
+4 Apply · 5 Track and digest. Done: **phases 0, 1, 2 and 4**.
 
 ## Run it
 
@@ -66,6 +66,32 @@ docker compose exec web python manage.py score --cap 30   # score now, at most 3
 
 The LLM model is set by `LLM_SCORE_MODEL` (default `gemini-3.5-flash-lite`) and the key by
 `GEMINI_API_KEY` in `.env`.
+
+## Applying
+
+Approving a job in the review console creates an application. `bin/apply` opens each approved
+application's form in Chromium (on the laptop, outside Docker), fills it, and records every
+answer and a screenshot on the application:
+
+- resume: the PDF version chosen when the job was scored
+- answers: two rules (am I based in that city, have I worked there before), then the answer bank
+  from `answers.json` in its order; a bank entry with an empty answer is left for you
+- open questions ("Why do you want to join us?"): drafted by the LLM from the profile only
+  (`LLM_DRAFT_MODEL`); if the profile doesn't answer it, it is left for you
+
+```bash
+bin/apply --mode dry-run --limit 15  # fill and screenshot only; nothing is submitted
+bin/apply --mode review              # fills each form in a visible window; you press Submit
+bin/apply --mode auto                # submits forms with every required answer filled
+```
+
+Auto mode needs `APPLY_AUTO_SUBMIT=true` in `.env`. It hands an application to you (status
+"needs human") when a required question has no answer, when no confirmation page appears after
+Submit (for example a CAPTCHA), or when the page fails. It never solves CAPTCHAs. Limits: 50 a day,
+5 an hour, 2 per company in 30 days, and `APPLY_KILL_SWITCH=true` stops everything.
+
+Greenhouse, Ashby and Lever forms are automated; SmartRecruiters jobs go straight to "needs
+human". Applications you send yourself can be marked with "Mark as applied (by hand)" in admin.
 
 ## Develop and test
 

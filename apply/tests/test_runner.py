@@ -1,0 +1,101 @@
+"""End-to-end form filling against a fake application page served by Playwright routing,
+so nothing leaves the machine."""
+
+import pytest
+from django.db import connections
+from playwright.sync_api import sync_playwright
+
+from apply.answers import AnswerBook
+from apply.runner import process
+from core.models import Application, Company, Job
+from llm.base import DraftResult
+from matching.models import Answer, ResumeVariant
+
+FORM = """
+<html><body>
+<form id="f" onsubmit="event.preventDefault();
+  document.body.innerHTML = '<h1>Thank you for applying!</h1>';">
+  <label for="first_name">First Name*</label><input id="first_name" required>
+  <label for="email">Email*</label><input id="email" type="email" required>
+  <label for="q1">Are you currently based in Bangalore?*</label>
+  <select id="q1" required>
+    <option value=""></option><option>Yes</option><option>No</option>
+  </select>
+  <label for="q2">Why do you want to work at Acme?*</label><textarea id="q2" required></textarea>
+  <label for="q3">Will you require visa sponsorship?*</label><input id="q3" required>
+  <label for="resume">Resume/CV*</label><input id="resume" type="file">
+  <button type="submit">Submit application</button>
+</form></body></html>
+"""
+
+
+class FakeDrafter:
+    def __init__(self):
+        self.questions = []
+
+    def draft_answer(self, question, job, profile):
+        self.questions.append(question)
+        return DraftResult(answer="I build RAG systems in Python.", answerable=True, model="fake")
+
+
+@pytest.fixture
+def setup(transactional_db, tmp_path, settings):
+    # The code under Playwright gets its own database connection, so data must be committed.
+    settings.APPLY = {**settings.APPLY, "SCREENSHOT_DIR": tmp_path, "SUCCESS_WAIT_SECONDS": 5}
+    pdf = tmp_path / "resume.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    ResumeVariant.objects.create(
+        key="ai_engineer", title="AI", focus="ai", pdf_path=str(pdf), is_default=True
+    )
+    Answer.objects.create(key="first_name", label="F", answer="Test", patterns=["^first name"])
+    Answer.objects.create(key="email", label="E", answer="t@example.com", patterns=["^email"])
+    Answer.objects.create(key="visa", label="V", answer="", patterns=["sponsor"])
+    company = Company.objects.create(name="Acme", platform="greenhouse", board_token="acme")
+    job = Job.objects.create(company=company, external_id="1", title="AI Engineer", url="u")
+    return Application.objects.create(
+        job=job, status=Application.Status.APPROVED, resume_variant="ai_engineer"
+    )
+
+
+def run_one(app, mode):
+    drafter = FakeDrafter()
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context()
+        ctx.route(
+            "https://job-boards.greenhouse.io/**",
+            lambda r: r.fulfill(body=FORM, content_type="text/html"),
+        )
+        outcome = process(ctx, app, mode, AnswerBook(), drafter, {"name": "x"})
+        browser.close()
+        connections.close_all()
+    app.refresh_from_db()
+    return outcome, drafter
+
+
+def test_dry_run_fills_and_leaves_status(setup):
+    outcome, drafter = run_one(setup, "dry-run")
+    assert outcome.startswith("dry run")
+    assert "visa sponsorship" in outcome.lower()  # empty bank answer is left for Nazir
+    assert setup.status == Application.Status.APPROVED
+    answers = setup.answers
+    assert answers["First Name*"]["value"] == "Test"
+    assert answers["Are you currently based in Bangalore?*"]["value"] == "No"
+    assert answers["Resume/CV*"]["value"] == "resume.pdf"
+    assert answers["Why do you want to work at Acme?*"]["source"] == "draft"
+    assert drafter.questions == ["Why do you want to work at Acme?*"]
+    assert setup.screenshot_path
+
+
+def test_auto_hands_over_when_answer_missing(setup):
+    outcome, _ = run_one(setup, "auto")
+    assert outcome == "needs you: unanswered required questions"
+    assert setup.status == Application.Status.NEEDS_HUMAN
+
+
+def test_auto_submits_when_complete(setup):
+    Answer.objects.filter(key="visa").update(answer="No")
+    outcome, _ = run_one(setup, "auto")
+    assert outcome == "submitted (auto)"
+    assert setup.status == Application.Status.SUBMITTED
+    assert setup.submitted_at is not None

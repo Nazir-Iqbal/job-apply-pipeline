@@ -6,7 +6,7 @@ from .base import LLMClient, LLMError, RateLimited
 def get_client(task: str = "score") -> LLMClient:
     """The configured client for a task. Switching provider or model is a config change."""
     provider = settings.LLM_PROVIDER
-    model = {"score": settings.LLM_SCORE_MODEL}[task]
+    model = {"score": settings.LLM_SCORE_MODEL, "draft": settings.LLM_DRAFT_MODEL}[task]
     if provider == "gemini":
         from .gemini import GeminiClient
 

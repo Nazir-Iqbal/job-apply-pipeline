@@ -1,0 +1,211 @@
+"""Open each approved application's form in a real browser, fill it, and either wait for Nazir to
+submit (review mode), submit it (auto mode), or only fill and screenshot (dry run).
+
+Never solves a CAPTCHA and never guesses an answer: anything it cannot fill from the answer
+bank, a rule, or a draft written from the profile is left for Nazir.
+"""
+
+import logging
+import os
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from django.conf import settings
+from django.utils import timezone
+from playwright.sync_api import BrowserContext, Page, sync_playwright
+
+from core.models import Application
+from llm import LLMError
+from llm.base import JobInput
+from matching.models import CandidateProfile, ResumeVariant
+
+from . import forms
+from .answers import AnswerBook, looks_like_open_question
+from .limits import blocked_reason
+from .platforms import application_url
+
+log = logging.getLogger(__name__)
+S = Application.Status
+
+# Playwright's sync API keeps an event loop marked as running in this thread, which Django
+# mistakes for async code. Every database call here is synchronous, so the guard can go.
+os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+
+
+@dataclass
+class Filled:
+    answers: dict = field(default_factory=dict)  # label -> {"value", "source"}
+    missing: list = field(default_factory=list)  # required labels left for Nazir
+    screenshot: str = ""
+
+
+def resume_path(app: Application) -> Path | None:
+    variant = (
+        ResumeVariant.objects.filter(key=app.resume_variant, active=True).first()
+        or ResumeVariant.objects.filter(is_default=True).first()
+    )
+    if variant is None:
+        return None
+    path = Path(settings.BASE_DIR) / variant.pdf_path
+    return path if path.exists() else None
+
+
+def fill_form(page: Page, app: Application, book: AnswerBook, drafter, profile: dict) -> Filled:
+    job = app.job
+    result, filled_keys = Filled(), set()
+    resume = resume_path(app)
+    for f in forms.read_fields(page):
+        if f.kind == "file":
+            if f.is_resume and resume and forms.fill(page, f, str(resume)):
+                filled_keys.add(f.key)
+                result.answers[f.label or "Resume"] = {"value": resume.name, "source": "resume"}
+            continue
+        if f.kind in ("checkbox", "radio") or not f.empty:
+            continue
+        resolved = book.resolve(f.label, job.company.name)
+        value, source = (resolved.value, resolved.source) if resolved else ("", "")
+        if (
+            not value
+            and resolved is None
+            and drafter is not None
+            and f.required
+            and f.kind in ("textarea", "text")
+            and looks_like_open_question(f.label)
+        ):
+            value, source = _draft(drafter, f.label, job, profile)
+        if value and forms.fill(page, f, value):
+            filled_keys.add(f.key)
+            result.answers[f.label or f.key] = {"value": value, "source": source}
+    result.missing = forms.unfilled_required(page, filled_keys)
+    return result
+
+
+def _draft(drafter, question, job, profile) -> tuple[str, str]:
+    try:
+        draft = drafter.draft_answer(
+            question,
+            JobInput(
+                job.title,
+                job.company.name,
+                job.location,
+                job.remote,
+                job.exp_min,
+                job.exp_max,
+                job.jd_text,
+            ),
+            profile,
+        )
+    except LLMError as exc:
+        log.warning("draft failed for %r: %s", question, exc)
+        return "", ""
+    return (draft.answer, "draft") if draft.answerable else ("", "")
+
+
+def screenshot(page: Page, app: Application, tag: str) -> str:
+    folder = Path(settings.APPLY["SCREENSHOT_DIR"])
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{app.pk}_{tag}_{timezone.now():%Y%m%d_%H%M%S}.png"
+    page.screenshot(path=str(path), full_page=True)
+    return str(path)
+
+
+def wait_for(page: Page, check, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if page.is_closed():
+            return False
+        if check(page):
+            return True
+        page.wait_for_timeout(1500)
+    return False
+
+
+def _record(app: Application, filled: Filled):
+    app.answers = filled.answers
+    app.screenshot_path = filled.screenshot
+    app.save(update_fields=["answers", "screenshot_path", "updated_at"])
+
+
+def process(ctx: BrowserContext, app: Application, mode: str, book, drafter, profile) -> str:
+    """Handle one application. Returns a one-line outcome for the console."""
+    job = app.job
+    url = application_url(job)
+    if url is None:
+        app.move_to(S.NEEDS_HUMAN, note=f"{job.company.platform} forms are not automated yet")
+        return "needs you: platform not automated"
+    if mode != "dry-run" and (reason := blocked_reason(app)):
+        return f"waiting: {reason}"
+
+    page = ctx.new_page()
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        # The real file input is usually hidden behind a styled button, so wait for it to exist.
+        page.locator("input[type=file], button:has-text('Submit')").first.wait_for(
+            state="attached", timeout=45000
+        )
+        filled = fill_form(page, app, book, drafter, profile)
+        filled.screenshot = screenshot(page, app, "filled")
+        _record(app, filled)
+        missing = "; ".join(filled.missing)
+
+        if mode == "dry-run":
+            return f"dry run: filled {len(filled.answers)} fields, missing [{missing}]"
+
+        if mode == "review":
+            print(f"  Review the form in the browser and press Submit. Missing: [{missing}]")
+            if wait_for(page, forms.submitted, settings.APPLY["REVIEW_TIMEOUT_SECONDS"]):
+                app.move_to(S.SUBMITTED, note="Submitted by Nazir from the pipeline's form")
+                return "submitted (by you)"
+            app.move_to(S.NEEDS_HUMAN, note=f"Not submitted in review. Missing: [{missing}]")
+            return "needs you: not submitted in review"
+
+        # auto
+        if filled.missing:
+            app.move_to(S.NEEDS_HUMAN, note=f"Required questions without an answer: [{missing}]")
+            return "needs you: unanswered required questions"
+        forms.submit_button(page).click()
+        if wait_for(page, forms.submitted, settings.APPLY["SUCCESS_WAIT_SECONDS"]):
+            app.screenshot_path = screenshot(page, app, "submitted")
+            app.save(update_fields=["screenshot_path", "updated_at"])
+            app.move_to(S.SUBMITTED, note="Auto-submitted")
+            return "submitted (auto)"
+        app.move_to(S.NEEDS_HUMAN, note="Clicked submit, no confirmation seen (CAPTCHA or error)")
+        return "needs you: no confirmation after submit"
+    except Exception as exc:  # one broken form must not stop the run
+        log.exception("apply failed for application %s", app.pk)
+        if mode != "dry-run" and app.can_move_to(S.NEEDS_HUMAN):
+            app.move_to(S.NEEDS_HUMAN, note=f"Form error: {str(exc)[:300]}")
+        return f"error: {str(exc)[:120]}"
+    finally:
+        if mode != "review" and not page.is_closed():
+            page.close()
+
+
+def run(applications, mode: str, headless: bool, drafter=None) -> list[tuple[Application, str]]:
+    if mode == "auto" and not settings.APPLY["AUTO_SUBMIT"]:
+        raise RuntimeError("Auto mode is off. Set APPLY_AUTO_SUBMIT=true in .env to allow it.")
+    book = AnswerBook()
+    profile = CandidateProfile.load()
+    if drafter is None:
+        from llm import get_client
+
+        try:
+            drafter = get_client("draft")
+        except LLMError:
+            drafter = None
+    results = []
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(
+            str(settings.APPLY["BROWSER_PROFILE_DIR"]), headless=headless, viewport=None
+        )
+        try:
+            for app in applications:
+                outcome = process(ctx, app, mode, book, drafter, profile)
+                results.append((app, outcome))
+                print(f"- {app.job.company.name} | {app.job.title}: {outcome}")
+                if mode == "auto" and outcome.startswith("submitted"):
+                    time.sleep(settings.APPLY["AUTO_GAP_SECONDS"])
+        finally:
+            ctx.close()
+    return results

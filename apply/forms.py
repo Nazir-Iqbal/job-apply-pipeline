@@ -1,0 +1,167 @@
+"""Read and fill application forms in a Playwright page. Platform-neutral: fields are found by
+their visible labels, so Greenhouse, Ashby and Lever forms go through the same code."""
+
+import re
+from dataclasses import dataclass
+
+from playwright.sync_api import Page
+
+# Collects every fillable field with the text a person would read as its label.
+FIELDS_JS = r"""
+() => {
+  const labelFor = (el) => {
+    if (el.id) {
+      const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (l) return l.innerText;
+    }
+    const by = el.getAttribute('aria-labelledby');
+    if (by) {
+      return by.split(' ').map(i => (document.getElementById(i) || {}).innerText || '').join(' ');
+    }
+    const wrap = el.closest(
+      'label, fieldset, .field, [class*=field], [class*=Field], [class*=question]');
+    if (wrap) {
+      const l = wrap.querySelector('label, legend');
+      return l ? l.innerText : wrap.innerText.slice(0, 200);
+    }
+    return el.getAttribute('aria-label') || el.placeholder || '';
+  };
+  const out = [];
+  for (const el of document.querySelectorAll('input, textarea, select')) {
+    const kind = el.tagName === 'SELECT' ? 'select'
+      : el.getAttribute('role') === 'combobox' ? 'combobox'
+      : el.tagName === 'TEXTAREA' ? 'textarea' : (el.type || 'text');
+    if (['hidden', 'submit', 'button', 'reset', 'image'].includes(kind)) continue;
+    const key = el.id ? `#${CSS.escape(el.id)}` : (el.name ? `[name="${el.name}"]` : null);
+    if (!key || /recaptcha|hcaptcha|iti-\d|search-input/i.test(key)) continue;
+    const label = (labelFor(el) || '').replace(/\s+/g, ' ').trim();
+    const required = el.required || el.getAttribute('aria-required') === 'true'
+      || /\*\s*$/.test(label);
+    out.push({key, kind, label: label.slice(0, 300), required, name: el.name || '', id: el.id || '',
+              empty: !el.value});
+  }
+  return out;
+}
+"""
+
+SUCCESS = re.compile(
+    r"thank(s| you) for (applying|your (application|interest|submission))"
+    r"|application (has been |was )?(submitted|received|sent)"
+    r"|we('ve| have) received your application"
+    r"|your application (is|has been) (in|submitted|received)",
+    re.I,
+)
+TEXT_KINDS = {"text", "email", "tel", "url", "number", "textarea", "search"}
+
+
+@dataclass
+class Field:
+    key: str
+    kind: str
+    label: str
+    required: bool
+    name: str
+    id: str
+    empty: bool
+
+    @property
+    def is_resume(self) -> bool:
+        hint = f"{self.name} {self.id} {self.label}".lower()
+        return self.kind == "file" and ("resume" in hint or "cv" in hint.split())
+
+
+def read_fields(page: Page) -> list[Field]:
+    seen, fields = set(), []
+    for raw in page.evaluate(FIELDS_JS):
+        if raw["key"] in seen:
+            continue
+        seen.add(raw["key"])
+        fields.append(Field(**raw))
+    return fields
+
+
+def fill(page: Page, field: Field, value: str) -> bool:
+    """Put a value into one field. Returns False when the field would not take it."""
+    loc = page.locator(field.key).first
+    try:
+        if field.kind in TEXT_KINDS:
+            loc.fill(value)
+        elif field.kind == "file":
+            loc.set_input_files(value)
+        elif field.kind == "select":
+            options = loc.locator("option").all_inner_texts()
+            match = _best_option(options, value)
+            if match is None:
+                return False
+            loc.select_option(label=match)
+        elif field.kind == "combobox":
+            options = page.get_by_role("option")
+            loc.click()
+            try:
+                options.first.wait_for(timeout=1500)
+            except Exception:
+                pass
+            pick = _best_option(options.all_inner_texts(), value)
+            if pick is None:
+                # Long lists (cities, schools) only show matches while keys are being typed.
+                loc.press_sequentially(value.split(",")[0], delay=80)
+                options.first.wait_for(timeout=6000)
+                pick = _best_option(options.all_inner_texts(), value)
+            if pick is None:
+                page.keyboard.press("Escape")
+                return False
+            options.filter(has_text=re.compile(rf"^\s*{re.escape(pick)}\s*$")).first.click()
+        else:
+            return False
+    except Exception:
+        return False
+    return True
+
+
+# Ways forms phrase a plain answer as a longer option ("I have never been employed by ...").
+_SYNONYMS = {
+    "no": ("never", "not "),
+    "prefer not to say": ("decline", "not wish", "don't wish", "do not wish", "prefer not"),
+}
+
+
+def _best_option(options: list[str], value: str) -> str | None:
+    clean = [o.strip() for o in options if o.strip()]
+    want = value.lower()
+    loose = len(want) > 3  # "No" must not match inside "I do not know"
+    for test in (
+        lambda o: o == want,
+        lambda o: o.startswith(want + " ") or o.startswith(want + ",") or o.startswith(want + "-"),
+        lambda o: loose and want in o,
+        lambda o: loose and o.startswith(want.split(",")[0] + ","),  # "Pune, India" -> "Pune, MH.."
+        lambda o: loose and o.startswith(want.split(",")[0]),
+        lambda o: any(s in o for s in _SYNONYMS.get(want, ())),
+    ):
+        for o in clean:
+            if test(o.lower()):
+                return o
+    return None
+
+
+def unfilled_required(page: Page, filled: set[str]) -> list[str]:
+    """Labels of required fields still empty after filling. Dropdowns built as comboboxes clear
+    their text box once an option is picked, so those count as filled when we filled them."""
+    return [
+        f.label or f.key
+        for f in read_fields(page)
+        if f.required
+        and f.kind not in ("checkbox", "radio")
+        and not (f.kind == "combobox" and f.key in filled)
+        and f.empty
+    ]
+
+
+def submitted(page: Page) -> bool:
+    try:
+        return bool(SUCCESS.search(page.inner_text("body", timeout=2000)))
+    except Exception:
+        return False
+
+
+def submit_button(page: Page):
+    return page.get_by_role("button", name=re.compile(r"submit", re.I)).last

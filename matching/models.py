@@ -52,9 +52,12 @@ class Answer(models.Model):
     label = models.CharField(max_length=100)
     answer = models.TextField(blank=True, help_text="Empty = hand the form to Nazir.")
     patterns = models.JSONField(default=list, help_text="Question phrases this answer matches.")
+    position = models.PositiveSmallIntegerField(
+        default=0, help_text="Checked in this order, so specific patterns come first."
+    )
 
     class Meta:
-        ordering = ["key"]
+        ordering = ["position", "key"]
 
     def __str__(self):
         return self.label

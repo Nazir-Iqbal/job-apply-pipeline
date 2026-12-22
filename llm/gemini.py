@@ -5,10 +5,17 @@ from string import Template
 
 import httpx
 
-from .base import JobInput, LLMError, RateLimited, ScoreResult
+from .base import DraftResult, JobInput, LLMError, RateLimited, ScoreResult
 
 PROMPTS = Path(__file__).parent / "prompts"
 SCORE_PROMPT_VERSION = "score_job_v1"
+DRAFT_PROMPT_VERSION = "draft_answer_v1"
+DRAFT_MAX_WORDS = 120
+DRAFT_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {"answer": {"type": "STRING"}, "answerable": {"type": "BOOLEAN"}},
+    "required": ["answer", "answerable"],
+}
 JD_LIMIT = 8000  # characters of the job description sent to the model
 
 SCORE_SCHEMA = {
@@ -94,6 +101,22 @@ class GeminiClient:
             except (KeyError, IndexError, ValueError) as exc:
                 raise LLMError(f"unusable response: {str(data)[:300]}") from exc
         raise LLMError("retries exhausted")
+
+    def draft_answer(self, question: str, job: JobInput, profile: dict) -> DraftResult:
+        prompt = Template((PROMPTS / f"{DRAFT_PROMPT_VERSION}.md").read_text()).substitute(
+            profile=json.dumps(profile, indent=1),
+            title=job.title,
+            company=job.company,
+            jd=job.jd_text[:JD_LIMIT],
+            question=question,
+            max_words=DRAFT_MAX_WORDS,
+        )
+        out, _ = self._generate(prompt, DRAFT_SCHEMA)
+        answer = str(out.get("answer", "")).strip()
+        answerable = bool(out.get("answerable")) and bool(answer)
+        return DraftResult(
+            answer=answer if answerable else "", answerable=answerable, model=self.name
+        )
 
     def score_job(
         self, job: JobInput, profile: dict, variants: dict[str, str], default_variant: str
