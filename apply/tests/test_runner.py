@@ -99,3 +99,14 @@ def test_auto_submits_when_complete(setup):
     assert outcome == "submitted (auto)"
     assert setup.status == Application.Status.SUBMITTED
     assert setup.submitted_at is not None
+
+
+def test_review_tab_closed_is_handed_over(setup, monkeypatch):
+    def close_tab(page):  # Nazir closes the tab instead of pressing Submit
+        page.close()
+        return False
+
+    monkeypatch.setattr("apply.forms.submitted", close_tab)
+    outcome, _ = run_one(setup, "review")
+    assert outcome == "needs you: tab closed in review"
+    assert setup.status == Application.Status.NEEDS_HUMAN

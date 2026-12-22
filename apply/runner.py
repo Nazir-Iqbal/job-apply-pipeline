@@ -14,6 +14,7 @@ from pathlib import Path
 from django.conf import settings
 from django.utils import timezone
 from playwright.sync_api import BrowserContext, Page, sync_playwright
+from playwright.sync_api import Error as PlaywrightError
 
 from core.models import Application
 from llm import LLMError
@@ -123,7 +124,10 @@ def wait_for(page: Page, check, seconds: float) -> bool:
             return False
         if check(page):
             return True
-        page.wait_for_timeout(1500)
+        try:
+            page.wait_for_timeout(1500)
+        except PlaywrightError:  # the tab or the browser was closed
+            return False
     return False
 
 
@@ -163,6 +167,13 @@ def process(ctx: BrowserContext, app: Application, mode: str, book, drafter, pro
             if wait_for(page, forms.submitted, settings.APPLY["REVIEW_TIMEOUT_SECONDS"]):
                 app.move_to(S.SUBMITTED, note="Submitted by Nazir from the pipeline's form")
                 return "submitted (by you)"
+            if page.is_closed():
+                app.move_to(
+                    S.NEEDS_HUMAN,
+                    note="Tab closed in review before a confirmation was seen (skipped, or "
+                    "submitted and closed too fast: use 'Mark as applied' if you sent it)",
+                )
+                return "needs you: tab closed in review"
             app.move_to(S.NEEDS_HUMAN, note=f"Not submitted in review. Missing: [{missing}]")
             return "needs you: not submitted in review"
 
@@ -205,13 +216,19 @@ def run(applications, mode: str, headless: bool, drafter=None) -> list[tuple[App
         ctx = p.chromium.launch_persistent_context(
             str(settings.APPLY["BROWSER_PROFILE_DIR"]), headless=headless, viewport=None
         )
+        closed = []
+        ctx.on("close", lambda _: closed.append(True))
         try:
             for app in applications:
+                if closed:
+                    print("Browser window closed; stopping. The rest stay approved for next run.")
+                    break
                 outcome = process(ctx, app, mode, book, drafter, profile)
                 results.append((app, outcome))
                 print(f"- {app.job.company.name} | {app.job.title}: {outcome}")
                 if mode == "auto" and outcome.startswith("submitted"):
                     time.sleep(settings.APPLY["AUTO_GAP_SECONDS"])
         finally:
-            ctx.close()
+            if not closed:
+                ctx.close()
     return results
