@@ -17,13 +17,16 @@ docker compose exec web python manage.py createsuperuser
 docker compose exec web python manage.py load_companies     # target companies from data/
 ```
 
-Admin / review console: http://localhost:8000/admin
+Dashboard: http://localhost:8000 (applications sent today against the daily cap of 50, where each
+application stands, review queue size, last pipeline runs). Admin / review console:
+http://localhost:8000/admin
 
 Postgres is published on host port **5433** (WSL's own Postgres uses 5432).
 
 ## Collecting jobs
 
-Celery Beat runs `collectors.tasks.collect_all` every morning at 06:00 IST. Each run shows up
+Celery Beat runs `collectors.tasks.collect_all` every morning at 06:00 IST. Collectors cover
+Greenhouse, Lever, Ashby and SmartRecruiters. Each run shows up
 under **Pipeline runs** in the admin with its counts and any per-company errors.
 
 ```bash

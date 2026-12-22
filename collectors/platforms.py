@@ -116,8 +116,57 @@ def fetch_ashby(token: str, client: httpx.Client) -> list[RawJob]:
     return jobs
 
 
+_COUNTRIES = {"in": "India", "us": "United States", "gb": "United Kingdom", "sg": "Singapore"}
+
+
+def fetch_smartrecruiters(token: str, client: httpx.Client) -> list[RawJob]:
+    """SmartRecruiters lists postings without descriptions, so each engineering posting needs a
+    second request; other titles are skipped before that request."""
+    from .normalize import is_relevant_title
+
+    base = f"https://api.smartrecruiters.com/v1/companies/{token}/postings"
+    postings, offset = [], 0
+    while True:
+        resp = client.get(base, params={"limit": 100, "offset": offset})
+        resp.raise_for_status()
+        page = resp.json()
+        postings += page.get("content", [])
+        offset += 100
+        if offset >= page.get("totalFound", 0) or not page.get("content"):
+            break
+
+    jobs = []
+    for p in postings:
+        if not is_relevant_title(p.get("name", "")):
+            continue
+        detail = client.get(f"{base}/{p['id']}")
+        detail.raise_for_status()
+        d = detail.json()
+        sections = (d.get("jobAd") or {}).get("sections") or {}
+        jd = "\n\n".join(
+            f"{s.get('title', '')}\n{html_to_text(s.get('text', ''))}"
+            for key in ("jobDescription", "qualifications", "additionalInformation")
+            if (s := sections.get(key)) and s.get("text")
+        )
+        loc = d.get("location") or p.get("location") or {}
+        country = _COUNTRIES.get((loc.get("country") or "").lower(), loc.get("country") or "")
+        remote = True if loc.get("remote") else False if loc.get("hybrid") is not None else None
+        jobs.append(
+            RawJob(
+                external_id=str(p["id"]),
+                title=p["name"].strip(),
+                url=d.get("postingUrl") or f"https://jobs.smartrecruiters.com/{token}/{p['id']}",
+                location=", ".join(x for x in (loc.get("city"), country) if x),
+                jd_text=jd.strip(),
+                remote=remote,
+            )
+        )
+    return jobs
+
+
 PLATFORMS: dict[str, Callable[[str, httpx.Client], list[RawJob]]] = {
     "greenhouse": fetch_greenhouse,
     "lever": fetch_lever,
     "ashby": fetch_ashby,
+    "smartrecruiters": fetch_smartrecruiters,
 }

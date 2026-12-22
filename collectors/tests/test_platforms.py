@@ -88,3 +88,40 @@ def test_http_errors_raise(client):
     respx.get("https://api.lever.co/v0/postings/gone").respond(404)
     with pytest.raises(httpx.HTTPStatusError):
         fetch_lever("gone", client)
+
+
+@respx.mock
+def test_smartrecruiters_fetches_details_only_for_engineering(client):
+    from collectors.platforms import fetch_smartrecruiters
+
+    base = "https://api.smartrecruiters.com/v1/companies/acme/postings"
+    respx.get(base).respond(
+        json={
+            "totalFound": 2,
+            "content": [
+                {"id": "1", "name": "Backend Engineer", "location": {"city": "Pune"}},
+                {"id": "2", "name": "Sales Manager", "location": {"city": "Pune"}},
+            ],
+        }
+    )
+    detail = respx.get(f"{base}/1").respond(
+        json={
+            "postingUrl": "https://jobs.smartrecruiters.com/ACME/1-backend-engineer",
+            "location": {"city": "Pune", "country": "in", "remote": False, "hybrid": True},
+            "jobAd": {
+                "sections": {
+                    "companyDescription": {"title": "About", "text": "<p>We sell</p>"},
+                    "jobDescription": {"title": "Role", "text": "<p>Build APIs</p>"},
+                    "qualifications": {"title": "You", "text": "<ul><li>2-4 years</li></ul>"},
+                }
+            },
+        }
+    )
+    sales = respx.get(f"{base}/2")
+
+    [job] = fetch_smartrecruiters("acme", client)
+
+    assert detail.called and not sales.called
+    assert job.location == "Pune, India" and job.remote is False
+    assert job.url.endswith("1-backend-engineer")
+    assert job.jd_text == "Role\nBuild APIs\n\nYou\n2-4 years"

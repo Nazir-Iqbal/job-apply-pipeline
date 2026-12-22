@@ -24,6 +24,7 @@ class Company(TimeStamped):
         GREENHOUSE = "greenhouse", "Greenhouse"
         LEVER = "lever", "Lever"
         ASHBY = "ashby", "Ashby"
+        SMARTRECRUITERS = "smartrecruiters", "SmartRecruiters"
         WORKDAY = "workday", "Workday"
         OTHER = "other", "Other"
 

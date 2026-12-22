@@ -7,7 +7,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 env = environ.Env(
     DJANGO_DEBUG=(bool, False),
-    DAILY_APPLY_CAP=(int, 25),
+    DAILY_APPLY_CAP=(int, 50),
     HOURLY_APPLY_CAP=(int, 5),
     APPLY_KILL_SWITCH=(bool, False),
 )

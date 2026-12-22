@@ -1,0 +1,67 @@
+{% extends "admin/base_site.html" %}
+{% block extrastyle %}{{ block.super }}
+<style>
+  .dash { max-width: 1100px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 8px 0 24px; }
+  .tile { border: 1px solid var(--hairline-color); border-radius: 8px; padding: 14px 16px; background: var(--body-bg); }
+  .tile .n { font-size: 28px; font-weight: 600; line-height: 1.1; }
+  .tile .l { color: var(--body-quiet-color); margin-top: 4px; }
+  .bar { height: 8px; background: var(--hairline-color); border-radius: 4px; margin-top: 8px; overflow: hidden; }
+  .bar span { display: block; height: 100%; background: var(--primary); }
+  .dash h2 { margin: 18px 0 8px; }
+  .dash table { width: 100%; }
+  .dash td.num { text-align: right; width: 80px; font-weight: 600; }
+  .note { color: var(--body-quiet-color); margin: 4px 0 18px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="dash">
+  <div class="tiles">
+    <div class="tile"><div class="n">{{ sent_today }} / {{ cap }}</div><div class="l">Applied today (daily cap)</div>
+      <div class="bar"><span style="width: {{ cap_pct }}%"></span></div></div>
+    <div class="tile"><div class="n">{{ sent_week }}</div><div class="l">Applied this week</div></div>
+    <div class="tile"><div class="n">{{ sent_total }}</div><div class="l">Applied in total</div></div>
+    <div class="tile"><div class="n">{{ interviews }}</div><div class="l">Interviews and offers</div></div>
+    <div class="tile"><div class="n"><a href="{% url 'admin:matching_reviewitem_changelist' %}">{{ review_waiting }}</a></div><div class="l">Jobs waiting for your review</div></div>
+  </div>
+
+  <h2>Where every application stands</h2>
+  <table>
+    {% for key, label, n in funnel %}
+      <tr><td><a href="{% url 'admin:core_application_changelist' %}?status__exact={{ key }}">{{ label }}</a></td><td class="num">{{ n }}</td></tr>
+    {% endfor %}
+  </table>
+
+  <h2>Emails from HR</h2>
+  <p class="note">{{ replies }} application(s) have a reply recorded. The pipeline never emails HR;
+    phase 5 reads replies in the applications inbox and updates these statuses on its own.</p>
+
+  <h2>Jobs</h2>
+  <table>
+    <tr><td>Open jobs being tracked</td><td class="num">{{ open_jobs }}</td></tr>
+    <tr><td>Open jobs in India</td><td class="num">{{ open_india }}</td></tr>
+    <tr><td>New today</td><td class="num">{{ new_today }}</td></tr>
+  </table>
+
+  <h2>Last pipeline runs</h2>
+  <table>
+    <thead><tr><th>Stage</th><th>Result</th><th>Started</th><th>Counts</th></tr></thead>
+    {% for run in last_runs %}
+      <tr><td>{{ run.stage }}</td><td>{{ run.get_result_display }}</td><td>{{ run.started_at|date:"D d M, H:i" }}</td>
+        <td>{% for k, v in run.counts.items %}{% if k != "errors" %}{{ k }}: {{ v }}{% if not forloop.last %}, {% endif %}{% endif %}{% endfor %}</td></tr>
+    {% empty %}<tr><td colspan="4">No runs yet.</td></tr>{% endfor %}
+  </table>
+
+  <h2>Recent applications</h2>
+  <table>
+    <thead><tr><th>Company</th><th>Job</th><th>Status</th><th>Resume</th><th>Applied</th></tr></thead>
+    {% for app in recent %}
+      <tr><td>{{ app.job.company.name }}</td>
+        <td><a href="{{ app.job.url }}" target="_blank">{{ app.job.title }}</a></td>
+        <td><a href="{% url 'admin:core_application_change' app.pk %}">{{ app.get_status_display }}</a></td>
+        <td>{{ app.resume_variant|default:"-" }}</td>
+        <td>{{ app.submitted_at|date:"d M"|default:"-" }}</td></tr>
+    {% empty %}<tr><td colspan="5">No applications yet. Approve jobs in the review queue to start.</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}
