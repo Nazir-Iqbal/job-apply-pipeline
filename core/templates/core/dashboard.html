@@ -23,6 +23,7 @@
     <div class="tile"><div class="n">{{ sent_total }}</div><div class="l">Applied in total</div></div>
     <div class="tile"><div class="n">{{ interviews }}</div><div class="l">Interviews and offers</div></div>
     <div class="tile"><div class="n"><a href="{% url 'admin:matching_reviewitem_changelist' %}">{{ review_waiting }}</a></div><div class="l">Jobs waiting for your review</div></div>
+    <div class="tile"><div class="n"><a href="{% url 'apply_queue' %}">{{ to_apply }}</a></div><div class="l">Ready to apply</div></div>
   </div>
 
   <h2>Where every application stands</h2>

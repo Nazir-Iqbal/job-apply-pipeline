@@ -3,10 +3,12 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.admin.views.decorators import staff_member_required
-from django.db.models import Count, Q
-from django.shortcuts import render
+from django.db.models import Count, F, Q
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
+from apply.platforms import application_url
 from matching.scoring import review_queryset
 
 from .models import Application, Job, PipelineRun
@@ -57,6 +59,7 @@ def dashboard(request):
         "interviews": by_status.get(S.INTERVIEW, 0) + by_status.get(S.OFFER, 0),
         "funnel": [(key, label, by_status.get(key, 0)) for key, label in funnel],
         "review_waiting": review_queryset().count(),
+        "to_apply": Application.objects.filter(status__in=TO_APPLY).count(),
         "open_jobs": open_jobs.count(),
         "open_india": open_jobs.filter(INDIA).count(),
         "new_today": open_jobs.filter(first_seen__gte=today).count(),
@@ -64,3 +67,43 @@ def dashboard(request):
         "recent": Application.objects.select_related("job__company").order_by("-updated_at")[:15],
     }
     return render(request, "core/dashboard.html", context)
+
+
+TO_APPLY = (S.APPROVED, S.NEEDS_HUMAN)
+
+
+@staff_member_required
+def apply_queue(request):
+    """Jobs to apply to. "Open & autofill" asks the browser helper (`bin/apply --mode serve`) to
+    open and fill the form; the helper marks it applied once the confirmation page shows."""
+    if request.method == "POST":
+        app = get_object_or_404(Application, pk=request.POST.get("id"), status__in=TO_APPLY)
+        action = request.POST.get("action")
+        if action == "open":
+            app.set_agent(Application.Agent.REQUESTED)
+        elif action == "applied":
+            app.move_to(S.SUBMITTED, note="Marked as applied on the Apply page")
+            app.set_agent(Application.Agent.IDLE)
+        elif action == "skip":
+            app.move_to(S.SKIPPED, note="Skipped on the Apply page")
+            app.set_agent(Application.Agent.IDLE)
+        return redirect("apply_queue")
+
+    apps = (
+        Application.objects.filter(status__in=TO_APPLY)
+        .select_related("job__company", "job__score")
+        .order_by(F("job__score__llm_score").desc(nulls_last=True), "created_at")
+    )
+    if request.GET.get("format") == "json":  # polled by the page to refresh the states
+        return JsonResponse(
+            {str(a.pk): [a.get_agent_state_display(), a.agent_state, a.agent_note] for a in apps}
+        )
+    today = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+    context = {
+        **admin.site.each_context(request),
+        "title": "Apply",
+        "rows": [(a, application_url(a.job) is not None) for a in apps],
+        "sent_today": Application.objects.filter(submitted_at__gte=today).count(),
+        "cap": settings.PIPELINE["DAILY_APPLY_CAP"],
+    }
+    return render(request, "core/apply_queue.html", context)

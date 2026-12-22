@@ -1,0 +1,95 @@
+{% extends "admin/base_site.html" %}
+{% block extrastyle %}{{ block.super }}
+<style>
+  .apply { max-width: 1200px; }
+  .apply .top { display: flex; justify-content: space-between; align-items: baseline; margin: 4px 0 14px; }
+  .apply .hint { color: var(--body-quiet-color); }
+  .apply table { width: 100%; }
+  .apply td { vertical-align: middle; }
+  .apply .job a { font-weight: 600; }
+  .apply .meta { color: var(--body-quiet-color); font-size: 12px; margin-top: 2px; }
+  .apply .score { font-weight: 600; text-align: center; width: 50px; }
+  .apply .state { font-size: 12px; padding: 3px 8px; border-radius: 10px; white-space: nowrap;
+                  background: var(--darkened-bg); }
+  .apply .state.requested, .apply .state.filling { background: #fff4d6; color: #7a5600; }
+  .apply .state.open { background: #dcefff; color: #0b4f8a; }
+  .apply .state.failed { background: #fde2e1; color: #8a1c14; }
+  .apply .note { font-size: 12px; color: var(--body-quiet-color); margin-top: 4px; max-width: 360px; }
+  .apply .actions { white-space: nowrap; text-align: right; }
+  .apply .actions form { display: inline; }
+  .apply .actions button { margin-left: 4px; cursor: pointer; }
+  .apply button.primary { background: var(--button-bg); color: var(--button-fg); border: 0;
+                          padding: 6px 12px; border-radius: 4px; }
+  .apply button.plain { background: none; border: 1px solid var(--hairline-color);
+                        padding: 5px 10px; border-radius: 4px; color: var(--body-fg); }
+  .apply button:disabled { opacity: .5; cursor: default; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="apply">
+  <div class="top">
+    <div class="hint">Click <b>Open &amp; autofill</b>: the form opens filled in the helper browser.
+      Complete the CAPTCHA, press Submit, and the job is marked applied by itself.
+      Needs <code>bin/apply --mode serve</code> running.</div>
+    <div><b>{{ sent_today }} / {{ cap }}</b> applied today</div>
+  </div>
+  <table>
+    <thead><tr><th>Score</th><th>Job</th><th>Status</th><th>Browser</th><th></th></tr></thead>
+    {% for app, automated in rows %}
+      <tr data-id="{{ app.pk }}">
+        <td class="score">{{ app.job.score.llm_score|default:"-" }}</td>
+        <td class="job">
+          <a href="{{ app.job.url }}" target="_blank">{{ app.job.title }}</a>
+          <div class="meta">{{ app.job.company.name }} · {{ app.job.location|default:"Location not stated" }}
+            · resume: {{ app.resume_variant|default:"default" }}</div>
+        </td>
+        <td>{{ app.get_status_display }}</td>
+        <td>
+          <span class="state {{ app.agent_state }}">{{ app.get_agent_state_display }}</span>
+          <div class="note">{{ app.agent_note }}</div>
+        </td>
+        <td class="actions">
+          {% if automated %}
+            <form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ app.pk }}">
+              <button class="primary" name="action" value="open"
+                {% if app.agent_state in "requested filling open" and app.agent_state %}disabled{% endif %}>
+                Open &amp; autofill</button></form>
+          {% else %}
+            <a href="{{ app.job.url }}" target="_blank">Apply on site</a>
+          {% endif %}
+          <form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ app.pk }}">
+            <button class="plain" name="action" value="applied">Mark applied</button></form>
+          <form method="post" onsubmit="return confirm('Skip this job? It leaves the list for good.')">
+            {% csrf_token %}<input type="hidden" name="id" value="{{ app.pk }}">
+            <button class="plain" name="action" value="skip">Skip</button></form>
+        </td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="5">Nothing to apply to. Approve jobs in the
+        <a href="{% url 'admin:matching_reviewitem_changelist' %}">review queue</a> first.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+<script>
+  // Refresh the browser states every 3 seconds; reload when a job joins or leaves the list.
+  const BUSY = ["requested", "filling", "open"];
+  setInterval(async () => {
+    const res = await fetch("?format=json", {credentials: "same-origin"});
+    if (!res.ok) return;
+    const data = await res.json();
+    const rows = document.querySelectorAll("tr[data-id]");
+    if (rows.length !== Object.keys(data).length) return location.reload();
+    for (const row of rows) {
+      const item = data[row.dataset.id];
+      if (!item) return location.reload();
+      const [label, state, note] = item;
+      const badge = row.querySelector(".state");
+      badge.textContent = label;
+      badge.className = "state " + state;
+      row.querySelector(".note").textContent = note;
+      const open = row.querySelector("button[value=open]");
+      if (open) open.disabled = BUSY.includes(state);
+    }
+  }, 3000);
+</script>
+{% endblock %}

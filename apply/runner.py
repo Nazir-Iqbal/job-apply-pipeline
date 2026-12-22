@@ -137,16 +137,8 @@ def _record(app: Application, filled: Filled):
     app.save(update_fields=["answers", "screenshot_path", "updated_at"])
 
 
-def process(ctx: BrowserContext, app: Application, mode: str, book, drafter, profile) -> str:
-    """Handle one application. Returns a one-line outcome for the console."""
-    job = app.job
-    url = application_url(job)
-    if url is None:
-        app.move_to(S.NEEDS_HUMAN, note=f"{job.company.platform} forms are not automated yet")
-        return "needs you: platform not automated"
-    if mode != "dry-run" and (reason := blocked_reason(app)):
-        return f"waiting: {reason}"
-
+def open_and_fill(ctx: BrowserContext, app: Application, url: str, book, drafter, profile):
+    """Open the form in a new tab, fill it and record the answers. Returns (page, Filled)."""
     page = ctx.new_page()
     try:
         page.goto(url, wait_until="domcontentloaded", timeout=60000)
@@ -157,6 +149,25 @@ def process(ctx: BrowserContext, app: Application, mode: str, book, drafter, pro
         filled = fill_form(page, app, book, drafter, profile)
         filled.screenshot = screenshot(page, app, "filled")
         _record(app, filled)
+    except Exception:
+        page.close()
+        raise
+    return page, filled
+
+
+def process(ctx: BrowserContext, app: Application, mode: str, book, drafter, profile) -> str:
+    """Handle one application. Returns a one-line outcome for the console."""
+    job = app.job
+    url = application_url(job)
+    if url is None:
+        app.move_to(S.NEEDS_HUMAN, note=f"{job.company.platform} forms are not automated yet")
+        return "needs you: platform not automated"
+    if mode != "dry-run" and (reason := blocked_reason(app)):
+        return f"waiting: {reason}"
+
+    page = None
+    try:
+        page, filled = open_and_fill(ctx, app, url, book, drafter, profile)
         missing = "; ".join(filled.missing)
 
         if mode == "dry-run":
@@ -195,7 +206,7 @@ def process(ctx: BrowserContext, app: Application, mode: str, book, drafter, pro
             app.move_to(S.NEEDS_HUMAN, note=f"Form error: {str(exc)[:300]}")
         return f"error: {str(exc)[:120]}"
     finally:
-        if mode != "review" and not page.is_closed():
+        if mode != "review" and page is not None and not page.is_closed():
             page.close()
 
 
@@ -232,3 +243,95 @@ def run(applications, mode: str, headless: bool, drafter=None) -> list[tuple[App
             if not closed:
                 ctx.close()
     return results
+
+
+A = Application.Agent
+APPLY_PAGE = "http://localhost:8000/admin/apply/"
+
+
+def serve_once(ctx: BrowserContext, tabs: dict, book, drafter, profile) -> list[str]:
+    """One pass of the browser helper: open forms requested on the Apply page, and mark the
+    application submitted when its tab shows the confirmation. Returns lines to print."""
+    lines = []
+    requested = Application.objects.filter(
+        agent_state=A.REQUESTED, status__in=(S.APPROVED, S.NEEDS_HUMAN)
+    ).select_related("job__company")
+    for app in requested:
+        name = f"{app.job.company.name} | {app.job.title}"
+        url = application_url(app.job)
+        reason = "this platform's forms are not automated" if url is None else blocked_reason(app)
+        if reason:
+            app.set_agent(A.FAILED, reason)
+            lines.append(f"- {name}: not opened, {reason}")
+            continue
+        app.set_agent(A.FILLING)
+        try:
+            page, filled = open_and_fill(ctx, app, url, book, drafter, profile)
+        except Exception as exc:
+            log.exception("could not fill application %s", app.pk)
+            app.set_agent(A.FAILED, str(exc))
+            lines.append(f"- {name}: could not fill ({str(exc)[:80]})")
+            continue
+        missing = "; ".join(filled.missing)
+        app.set_agent(A.OPEN, f"Still to answer: {missing}" if missing else "")
+        page.bring_to_front()
+        tabs[app.pk] = page
+        lines.append(f"- {name}: filled, finish it in the browser")
+
+    for pk, page in list(tabs.items()):
+        app = Application.objects.select_related("job__company").get(pk=pk)
+        if app.status not in (S.APPROVED, S.NEEDS_HUMAN):  # marked applied or skipped on the page
+            del tabs[pk]
+            app.set_agent(A.IDLE)
+        elif page.is_closed():
+            del tabs[pk]
+            app.set_agent(A.IDLE, "Tab closed before a confirmation was seen")
+        elif forms.submitted(page):
+            del tabs[pk]
+            app.move_to(S.SUBMITTED, note="Submitted by Nazir from the Apply page")
+            app.set_agent(A.IDLE)
+            lines.append(f"- {app.job.company.name} | {app.job.title}: submitted")
+    return lines
+
+
+def serve(drafter=None):
+    """Keep one browser open with the Apply page in its first tab, and fill forms on request."""
+    # States left behind by a helper that was stopped mid-way.
+    Application.objects.exclude(agent_state__in=(A.IDLE, A.FAILED)).update(
+        agent_state=A.IDLE, agent_note=""
+    )
+    book, profile = AnswerBook(), CandidateProfile.load()
+    if drafter is None:
+        from llm import get_client
+
+        try:
+            drafter = get_client("draft")
+        except LLMError:
+            drafter = None
+    tabs: dict[int, Page] = {}
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(
+            str(settings.APPLY["BROWSER_PROFILE_DIR"]), headless=False, viewport=None
+        )
+        closed = []
+        ctx.on("close", lambda _: closed.append(True))
+        home = ctx.pages[0] if ctx.pages else ctx.new_page()
+        home.goto(APPLY_PAGE)
+        print(f"Browser helper running. Apply page: {APPLY_PAGE}  (Ctrl+C to stop)")
+        try:
+            while not closed:
+                for line in serve_once(ctx, tabs, book, drafter, profile):
+                    print(line)
+                # Waiting through Playwright keeps it noticing closed tabs and windows.
+                pump = home if not home.is_closed() else next(iter(tabs.values()), None)
+                try:
+                    pump.wait_for_timeout(1500) if pump else time.sleep(1.5)
+                except PlaywrightError:
+                    time.sleep(1.5)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            Application.objects.filter(pk__in=list(tabs)).update(agent_state=A.IDLE)
+            if not closed:
+                ctx.close()
+    print("Browser helper stopped.")

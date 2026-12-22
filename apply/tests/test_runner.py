@@ -6,7 +6,7 @@ from django.db import connections
 from playwright.sync_api import sync_playwright
 
 from apply.answers import AnswerBook
-from apply.runner import process
+from apply.runner import process, serve_once
 from core.models import Application, Company, Job
 from llm.base import DraftResult
 from matching.models import Answer, ResumeVariant
@@ -110,3 +110,28 @@ def test_review_tab_closed_is_handed_over(setup, monkeypatch):
     outcome, _ = run_one(setup, "review")
     assert outcome == "needs you: tab closed in review"
     assert setup.status == Application.Status.NEEDS_HUMAN
+
+
+def test_serve_fills_requested_form_and_sees_submit(setup):
+    setup.set_agent(Application.Agent.REQUESTED)
+    Answer.objects.filter(key="ref").update(answer="Not listed")
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context()
+        ctx.route(
+            "https://job-boards.greenhouse.io/**",
+            lambda r: r.fulfill(body=FORM, content_type="text/html"),
+        )
+        tabs = {}
+        lines = serve_once(ctx, tabs, AnswerBook(), FakeDrafter(), {"name": "x"})
+        setup.refresh_from_db()
+        assert setup.agent_state == "open" and setup.pk in tabs
+        assert "filled" in lines[0]
+
+        tabs[setup.pk].get_by_role("button", name="Submit application").click()  # Nazir submits
+        lines = serve_once(ctx, tabs, AnswerBook(), FakeDrafter(), {"name": "x"})
+        browser.close()
+        connections.close_all()
+    setup.refresh_from_db()
+    assert setup.status == Application.Status.SUBMITTED and setup.agent_state == ""
+    assert tabs == {} and "submitted" in lines[0]

@@ -79,9 +79,24 @@ answer and a screenshot on the application:
 - open questions ("Why do you want to join us?"): drafted by the LLM from the profile only
   (`LLM_DRAFT_MODEL`); if the profile doesn't answer it, it is left for you
 
+**Apply page** (http://localhost:8000/admin/apply/): every approved job, best score first.
+Start the browser helper once and leave it running:
+
+```bash
+bin/apply --mode serve
+```
+
+It opens a Chromium window with the Apply page in the first tab (log in once; the window keeps
+the session). Click **Open & autofill** on a job: its form opens filled in a new tab. Complete
+the CAPTCHA and press Submit; when the confirmation page shows, the job is marked applied and
+leaves the list. **Mark applied** and **Skip** handle the rest by hand. Closing the window stops
+the helper.
+
+Batch modes from the terminal:
+
 ```bash
 bin/apply --mode dry-run --limit 15  # fill and screenshot only; nothing is submitted
-bin/apply --mode review              # fills each form in a visible window; you press Submit
+bin/apply --mode review              # one form after another; you press Submit
 bin/apply --mode auto                # submits forms with every required answer filled
 ```
 

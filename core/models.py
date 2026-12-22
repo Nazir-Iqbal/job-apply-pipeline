@@ -131,6 +131,15 @@ class Application(TimeStamped):
         REVIEW = "review", "Review"
         AUTO = "auto", "Auto"
 
+    class Agent(models.TextChoices):
+        """Where the form is in the browser helper (`bin/apply --mode serve`)."""
+
+        IDLE = "", "-"
+        REQUESTED = "requested", "Waiting for the browser helper"
+        FILLING = "filling", "Filling the form"
+        OPEN = "open", "Ready in the browser: finish and submit"
+        FAILED = "failed", "Could not fill"
+
     job = models.OneToOneField(Job, on_delete=models.CASCADE, related_name="application")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED)
     mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.REVIEW)
@@ -139,12 +148,18 @@ class Application(TimeStamped):
     screenshot_path = models.CharField(max_length=500, blank=True)
     submitted_at = models.DateTimeField(null=True, blank=True)
     last_reply_at = models.DateTimeField(null=True, blank=True)
+    agent_state = models.CharField(max_length=10, choices=Agent.choices, blank=True, default="")
+    agent_note = models.CharField(max_length=300, blank=True)
 
     class Meta:
         ordering = ["-updated_at"]
 
     def __str__(self):
         return f"{self.job} [{self.status}]"
+
+    def set_agent(self, state: str, note: str = ""):
+        self.agent_state, self.agent_note = state, note[:300]
+        self.save(update_fields=["agent_state", "agent_note", "updated_at"])
 
     def can_move_to(self, to_status: str) -> bool:
         return to_status in ALLOWED_TRANSITIONS[self.status]
