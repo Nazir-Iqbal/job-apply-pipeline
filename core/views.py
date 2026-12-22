@@ -108,10 +108,7 @@ def apply_queue(request):
     )
     if request.GET.get("format") == "json":  # polled by the page to refresh the states
         return JsonResponse(
-            {
-                str(a.pk): [a.status, a.get_agent_state_display(), a.agent_state, a.agent_note]
-                for a in apps
-            }
+            {str(a.pk): [a.status, a.agent_label, a.agent_state, a.agent_note] for a in apps}
         )
     today = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
     rows = [(a, application_url(a.job) is not None) for a in apps]

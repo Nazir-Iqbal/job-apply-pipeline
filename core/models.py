@@ -158,6 +158,11 @@ class Application(TimeStamped):
     def __str__(self):
         return f"{self.job} [{self.status}]"
 
+    @property
+    def agent_label(self) -> str:
+        waiting = self.agent_state in ("requested", "auto") and self.agent_note.startswith("Wait")
+        return "Paused by a limit" if waiting else self.get_agent_state_display()
+
     def set_agent(self, state: str, note: str = ""):
         self.agent_state, self.agent_note = state, note[:300]
         self.save(update_fields=["agent_state", "agent_note", "updated_at"])

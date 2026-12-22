@@ -60,7 +60,7 @@
             · <a href="{% url 'admin:core_application_change' app.pk %}">details</a></div>
         </td>
         <td>
-          <span class="state {{ app.agent_state }}">{{ app.get_agent_state_display }}</span>
+          <span class="state {{ app.agent_state }}">{{ app.agent_label }}</span>
           <div class="note">{{ app.agent_note|default:app.last_note|default:"" }}</div>
         </td>
         <td class="actions">

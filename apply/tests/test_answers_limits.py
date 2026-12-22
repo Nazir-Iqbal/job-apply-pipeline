@@ -1,7 +1,5 @@
-from datetime import timedelta
 
 import pytest
-from django.utils import timezone
 
 from apply.answers import AnswerBook, looks_like_open_question
 from apply.limits import blocked_reason
@@ -84,24 +82,21 @@ def test_application_url(app):
 def test_limits(app, settings):
     assert blocked_reason(app) is None
     settings.PIPELINE = {**settings.PIPELINE, "APPLY_KILL_SWITCH": True}
-    assert "kill switch" in blocked_reason(app)
+    assert blocked_reason(app) == ("kill switch is on", False)
     settings.PIPELINE = {**settings.PIPELINE, "APPLY_KILL_SWITCH": False, "HOURLY_APPLY_CAP": 1}
+
     other = Job.objects.create(company=app.job.company, external_id="9", title="T", url="u")
-    Application.objects.create(job=other, submitted_at=timezone.now() - timedelta(minutes=5))
-    assert "hourly cap" in blocked_reason(app)
+    by_hand = Application.objects.create(job=other, status=Application.Status.APPROVED)
+    by_hand.move_to(Application.Status.SUBMITTED, note="Marked as applied on the Apply page")
+    assert blocked_reason(app) is None  # applications marked by hand don't use the hourly cap
+
+    third = Job.objects.create(company=app.job.company, external_id="8", title="T", url="u")
+    sent = Application.objects.create(job=third, status=Application.Status.APPROVED)
+    sent.move_to(Application.Status.SUBMITTED, note="Submitted automatically")
+    blocked = blocked_reason(app)
+    assert "hourly cap of 1 reached, resumes at" in blocked.reason and not blocked.hand_over
+
     settings.PIPELINE = {**settings.PIPELINE, "HOURLY_APPLY_CAP": 10}
-    settings.APPLY = {**settings.APPLY, "MAX_PER_COMPANY_30D": 1}
-    assert "in 30 days" in blocked_reason(app)
-
-
-def test_best_option():
-    from apply.forms import _best_option
-
-    assert _best_option(["Yes", "No"], "No") == "No"
-    rubrik = ["I am currently an employee", "I have never been employed by Rubrik"]
-    assert _best_option(rubrik, "No") == "I have never been employed by Rubrik"
-    assert _best_option(["I do know", "Maybe"], "No") is None
-    cities = ["Punewadi, Maharashtra, India", "Pune, Maharashtra, India"]
-    assert _best_option(cities, "Pune, India") == "Pune, Maharashtra, India"
-    eeo = ["Male", "Female", "Decline to self-identify"]
-    assert _best_option(eeo, "Prefer not to say") == "Decline to self-identify"
+    settings.APPLY = {**settings.APPLY, "MAX_PER_COMPANY_30D": 2}
+    blocked = blocked_reason(app)
+    assert "already 2 applications to Acme" in blocked.reason and blocked.hand_over

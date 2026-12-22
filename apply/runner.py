@@ -162,8 +162,8 @@ def process(ctx: BrowserContext, app: Application, mode: str, book, drafter, pro
     if url is None:
         app.move_to(S.NEEDS_HUMAN, note=f"{job.company.platform} forms are not automated yet")
         return "needs you: platform not automated"
-    if mode != "dry-run" and (reason := blocked_reason(app)):
-        return f"waiting: {reason}"
+    if mode != "dry-run" and (blocked := blocked_reason(app)):
+        return f"waiting: {blocked.reason}"
 
     page = None
     try:
@@ -225,7 +225,10 @@ def run(applications, mode: str, headless: bool, drafter=None) -> list[tuple[App
     results = []
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
-            str(settings.APPLY["BROWSER_PROFILE_DIR"]), headless=headless, viewport=None
+            str(settings.APPLY["BROWSER_PROFILE_DIR"]),
+            headless=headless,
+            viewport=None,
+            args=["--start-maximized"],
         )
         closed = []
         ctx.on("close", lambda _: closed.append(True))
@@ -240,13 +243,21 @@ def run(applications, mode: str, headless: bool, drafter=None) -> list[tuple[App
                 if mode == "auto" and outcome.startswith("submitted"):
                     time.sleep(settings.APPLY["AUTO_GAP_SECONDS"])
         finally:
-            if not closed:
-                ctx.close()
+            _close(ctx, closed)
     return results
 
 
 A = Application.Agent
 APPLY_PAGE = "http://localhost:8000/admin/apply/"
+
+
+def _close(ctx: BrowserContext, closed: list):
+    if closed:
+        return
+    try:
+        ctx.close()
+    except PlaywrightError:  # the window was closed first
+        pass
 
 
 def serve_once(ctx: BrowserContext, tabs: dict, book, drafter, profile) -> list[str]:
@@ -266,9 +277,12 @@ def serve_once(ctx: BrowserContext, tabs: dict, book, drafter, profile) -> list[
             _hand_over(app, A.FAILED, "This platform's forms are not automated: apply on the site")
             lines.append(f"- {name}: not automated, apply on the site")
             continue
-        if reason := blocked_reason(app):  # stays queued until the limit allows it
-            if app.agent_note != f"Waiting: {reason}":
-                app.set_agent(app.agent_state, f"Waiting: {reason}")
+        if blocked := blocked_reason(app):
+            if blocked.hand_over:
+                _hand_over(app, A.FAILED, f"Not sent: {blocked.reason}")
+                lines.append(f"- {name}: not sent, {blocked.reason}")
+            elif app.agent_note != f"Waiting: {blocked.reason}":  # stays queued until then
+                app.set_agent(app.agent_state, f"Waiting: {blocked.reason}")
             continue
         app.set_agent(A.FILLING)
         try:
@@ -340,7 +354,10 @@ def serve(drafter=None):
     tabs: dict[int, Page] = {}
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
-            str(settings.APPLY["BROWSER_PROFILE_DIR"]), headless=False, viewport=None
+            str(settings.APPLY["BROWSER_PROFILE_DIR"]),
+            headless=False,
+            viewport=None,
+            args=["--start-maximized"],
         )
         closed = []
         ctx.on("close", lambda _: closed.append(True))
@@ -361,6 +378,5 @@ def serve(drafter=None):
             pass
         finally:
             Application.objects.filter(pk__in=list(tabs)).update(agent_state=A.IDLE)
-            if not closed:
-                ctx.close()
+            _close(ctx, closed)
     print("Browser helper stopped.")
