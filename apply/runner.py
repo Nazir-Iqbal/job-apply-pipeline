@@ -19,6 +19,7 @@ from core.models import Application
 from llm import LLMError
 from llm.base import JobInput
 from matching.models import CandidateProfile, ResumeVariant
+from matching.scoring import _INDIA
 
 from . import forms
 from .answers import AnswerBook, looks_like_open_question
@@ -53,17 +54,18 @@ def resume_path(app: Application) -> Path | None:
 
 def fill_form(page: Page, app: Application, book: AnswerBook, drafter, profile: dict) -> Filled:
     job = app.job
-    result, filled_keys = Filled(), set()
+    result, filled_keys, typed = Filled(), set(), {}
     resume = resume_path(app)
+    in_india = bool(_INDIA.search(job.location))
     for f in forms.read_fields(page):
         if f.kind == "file":
             if f.is_resume and resume and forms.fill(page, f, str(resume)):
                 filled_keys.add(f.key)
                 result.answers[f.label or "Resume"] = {"value": resume.name, "source": "resume"}
             continue
-        if f.kind in ("checkbox", "radio") or not f.empty:
+        if f.kind == "radio" or (f.kind != "checkbox" and not f.empty):
             continue
-        resolved = book.resolve(f.label, job.company.name)
+        resolved = book.resolve(f.label, job.company.name, in_india)
         value, source = (resolved.value, resolved.source) if resolved else ("", "")
         if (
             not value
@@ -77,6 +79,10 @@ def fill_form(page: Page, app: Application, book: AnswerBook, drafter, profile: 
         if value and forms.fill(page, f, value):
             filled_keys.add(f.key)
             result.answers[f.label or f.key] = {"value": value, "source": source}
+            typed[f.key] = value
+    for f in forms.read_fields(page):  # a later field (e.g. resume autofill) can clear earlier ones
+        if f.key in typed and f.kind in forms.TEXT_KINDS and f.empty:
+            forms.fill(page, f, typed[f.key])
     result.missing = forms.unfilled_required(page, filled_keys)
     return result
 

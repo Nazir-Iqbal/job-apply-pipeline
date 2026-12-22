@@ -22,7 +22,7 @@ FORM = """
     <option value=""></option><option>Yes</option><option>No</option>
   </select>
   <label for="q2">Why do you want to work at Acme?*</label><textarea id="q2" required></textarea>
-  <label for="q3">Will you require visa sponsorship?*</label><input id="q3" required>
+  <label for="q3">Name of a referee*</label><input id="q3" required>
   <label for="resume">Resume/CV*</label><input id="resume" type="file">
   <button type="submit">Submit application</button>
 </form></body></html>
@@ -49,7 +49,7 @@ def setup(transactional_db, tmp_path, settings):
     )
     Answer.objects.create(key="first_name", label="F", answer="Test", patterns=["^first name"])
     Answer.objects.create(key="email", label="E", answer="t@example.com", patterns=["^email"])
-    Answer.objects.create(key="visa", label="V", answer="", patterns=["sponsor"])
+    Answer.objects.create(key="ref", label="R", answer="", patterns=["referee"])
     company = Company.objects.create(name="Acme", platform="greenhouse", board_token="acme")
     job = Job.objects.create(company=company, external_id="1", title="AI Engineer", url="u")
     return Application.objects.create(
@@ -76,7 +76,7 @@ def run_one(app, mode):
 def test_dry_run_fills_and_leaves_status(setup):
     outcome, drafter = run_one(setup, "dry-run")
     assert outcome.startswith("dry run")
-    assert "visa sponsorship" in outcome.lower()  # empty bank answer is left for Nazir
+    assert "referee" in outcome.lower()  # empty bank answer is left for Nazir
     assert setup.status == Application.Status.APPROVED
     answers = setup.answers
     assert answers["First Name*"]["value"] == "Test"
@@ -94,7 +94,7 @@ def test_auto_hands_over_when_answer_missing(setup):
 
 
 def test_auto_submits_when_complete(setup):
-    Answer.objects.filter(key="visa").update(answer="No")
+    Answer.objects.filter(key="ref").update(answer="Not listed")
     outcome, _ = run_one(setup, "auto")
     assert outcome == "submitted (auto)"
     assert setup.status == Application.Status.SUBMITTED

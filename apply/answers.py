@@ -27,6 +27,12 @@ _WORKED_HERE = re.compile(
     r"(previously|ever|before|formerly).*(work|employ|consult|intern)"
     r"|(work|employ|consult).*(before|previously|in the past)"
 )
+_SPONSORSHIP = re.compile(r"sponsor")
+_MIN_YEARS = re.compile(r"(more than|over|at least|minimum(?: of)?) (\d+)\+? years")
+_AUTHORIZED = re.compile(
+    r"authori[sz]ed to work|work authori[sz]ation|right to work"
+    r"|legally (allowed|eligible|permitted|authori[sz]ed) to work"
+)
 
 
 class AnswerBook:
@@ -40,11 +46,24 @@ class AnswerBook:
         past = next((a.answer for a in rows if a.key == "past_employers"), "")
         self.past_employers = [p.strip().lower() for p in past.split(";") if p.strip()]
         self.home = home.lower()
+        years = next((a.answer for a in rows if a.key == "years_experience"), "")
+        self.years = int(years) if years.isdigit() else None
 
-    def resolve(self, label: str, company: str) -> Resolved | None:
+    def resolve(self, label: str, company: str, in_india: bool) -> Resolved | None:
+        """in_india: the job is in India, where no visa is needed."""
         text = normalize(label)
         if not text:
             return None
+        # "...to remain in your current location" asks about where Nazir is now (India).
+        india = in_india or "current location" in text
+        if _SPONSORSHIP.search(text):
+            return Resolved("No" if india else "Yes", "rule:sponsorship")
+        if _AUTHORIZED.search(text):
+            return Resolved("Yes" if india else "No", "rule:work_authorization")
+        if self.years is not None and (m := _MIN_YEARS.search(text)):
+            need = int(m.group(2))
+            ok = self.years > need if m.group(1) in ("more than", "over") else self.years >= need
+            return Resolved("Yes" if ok else "No", "rule:min_years")
         if m := _BASED_IN.search(text):
             places = [p.strip() for p in re.split(r"[,/]| or ", m.group(1)) if p.strip()]
             here = any(p in self.home for p in places)

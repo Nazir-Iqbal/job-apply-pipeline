@@ -14,7 +14,8 @@ def book():
     rows = [
         Answer(key="first_name", label="First name", answer="Test", patterns=["^first name"]),
         Answer(key="notice", label="Notice", answer="30 days", patterns=["notice period"]),
-        Answer(key="visa", label="Visa", answer="", patterns=["sponsor"]),
+        Answer(key="ref", label="Referee", answer="", patterns=["referee"]),
+        Answer(key="years_experience", label="Years", answer="2", patterns=["how many years"]),
         Answer(key="past_employers", label="Past", answer="Acme Corp; Globex", patterns=[]),
     ]
     return AnswerBook(rows, home="pune, india")
@@ -22,23 +23,42 @@ def book():
 
 def test_bank_match_in_order_and_empty_means_unknown():
     b = book()
-    assert b.resolve("First Name*", "X").value == "Test"
-    assert b.resolve("What is your notice period?", "X").source == "bank:notice"
-    visa = b.resolve("Will you require visa sponsorship?", "X")
-    assert visa.value == "" and visa.source == "bank:visa"
-    assert b.resolve("Favourite colour", "X") is None
+    assert b.resolve("First Name*", "X", True).value == "Test"
+    assert b.resolve("What is your notice period?", "X", True).source == "bank:notice"
+    ref = b.resolve("Name of a referee", "X", True)
+    assert ref.value == "" and ref.source == "bank:ref"
+    assert b.resolve("Favourite colour", "X", True) is None
 
 
 def test_based_in_rule():
     b = book()
-    assert b.resolve("Are you currently based in Bangalore?*", "X").value == "No"
-    assert b.resolve("Are you located in Pune or Mumbai?", "X").value == "Yes"
+    assert b.resolve("Are you currently based in Bangalore?*", "X", True).value == "No"
+    assert b.resolve("Are you located in Pune or Mumbai?", "X", True).value == "Yes"
 
 
 def test_worked_here_rule():
     b = book()
-    assert b.resolve("Have you previously worked at Acme?", "Acme Corp").value == "Yes"
-    assert b.resolve("Have you previously worked at GitLab?", "GitLab").value == "No"
+    assert b.resolve("Have you previously worked at Acme?", "Acme Corp", True).value == "Yes"
+    assert b.resolve("Have you previously worked at GitLab?", "GitLab", True).value == "No"
+
+
+def test_sponsorship_and_authorization_depend_on_job_country():
+    b = book()
+    visa = "Will you require visa sponsorship?"
+    assert b.resolve(visa, "X", True).value == "No"
+    assert b.resolve(visa, "X", False).value == "Yes"
+    remain = "Will you require sponsorship for a visa to remain in your current location?"
+    assert b.resolve(remain, "X", False).value == "No"
+    auth = "Are you legally authorized to work in the country in which you are applying?"
+    assert b.resolve(auth, "X", True).value == "Yes"
+    assert b.resolve(auth, "X", False).value == "No"
+
+
+def test_min_years_rule():
+    b = book()
+    assert b.resolve("Do you have more than 3+ years of experience?", "X", True).value == "No"
+    assert b.resolve("Do you have at least 2 years of experience?", "X", True).value == "Yes"
+    assert b.resolve("Do you have more than 2 years of experience?", "X", True).value == "No"
 
 
 def test_open_question():

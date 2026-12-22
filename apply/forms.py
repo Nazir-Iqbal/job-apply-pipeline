@@ -88,6 +88,9 @@ def fill(page: Page, field: Field, value: str) -> bool:
             loc.fill(value)
         elif field.kind == "file":
             loc.set_input_files(value)
+        elif field.kind == "checkbox":  # e.g. "I acknowledge the privacy notice"
+            if value.lower() == "yes":
+                loc.check()
         elif field.kind == "select":
             options = loc.locator("option").all_inner_texts()
             match = _best_option(options, value)
