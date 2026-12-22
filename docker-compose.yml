@@ -1,9 +1,12 @@
 # Postgres, Redis, Django admin, Celery worker and beat.
 # Memory limits follow the HLD's laptop setup (about 3.5 GB in total).
 # The Playwright apply worker (phase 4) runs directly in WSL, not here.
+# restart: unless-stopped brings the stack (and the 06:00 schedule) back whenever
+# Docker Desktop starts; beat then runs any collection it missed while off.
 
 x-app: &app
   build: .
+  restart: unless-stopped
   env_file: .env
   volumes:
     - .:/app
@@ -16,6 +19,7 @@ x-app: &app
 services:
   db:
     image: pgvector/pgvector:pg16
+    restart: unless-stopped
     env_file: .env
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -31,6 +35,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     ports:
       - "6379:6379"
     mem_limit: 256m
