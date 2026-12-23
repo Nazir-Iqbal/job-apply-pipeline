@@ -35,7 +35,7 @@ def blocked_reason(app: Application) -> Blocked | None:
     sent = ApplicationEvent.objects.filter(
         to_status=Application.Status.SUBMITTED, at__gte=now - timedelta(hours=1)
     ).exclude(_MARKED_BY_HAND)
-    if sent.count() >= cfg["HOURLY_APPLY_CAP"]:
+    if cfg["HOURLY_APPLY_CAP"] and sent.count() >= cfg["HOURLY_APPLY_CAP"]:  # 0 = no limit
         resumes = timezone.localtime(sent.order_by("at").first().at + timedelta(hours=1))
         return Blocked(
             f"hourly cap of {cfg['HOURLY_APPLY_CAP']} reached, resumes at {resumes:%H:%M}", False

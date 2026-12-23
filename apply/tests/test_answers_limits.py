@@ -95,7 +95,9 @@ def test_limits(app, settings):
     blocked = blocked_reason(app)
     assert "hourly cap of 1 reached, resumes at" in blocked.reason and not blocked.hand_over
 
-    settings.PIPELINE = {**settings.PIPELINE, "HOURLY_APPLY_CAP": 10}
+    settings.PIPELINE = {**settings.PIPELINE, "HOURLY_APPLY_CAP": 0}
+    settings.APPLY = {**settings.APPLY, "MAX_PER_COMPANY_30D": 10}
+    assert blocked_reason(app) is None  # 0 = no hourly limit
     settings.APPLY = {**settings.APPLY, "MAX_PER_COMPANY_30D": 2}
     blocked = blocked_reason(app)
     assert "already 2 applications to Acme" in blocked.reason and blocked.hand_over

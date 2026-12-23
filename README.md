@@ -113,7 +113,7 @@ bin/apply --mode auto                # submits forms with every required answer 
 Auto mode needs `APPLY_AUTO_SUBMIT=true` in `.env`. It hands an application to you (status
 "needs human") when a required question has no answer, when no confirmation page appears after
 Submit (for example a CAPTCHA), or when the page fails. It never solves CAPTCHAs. Limits: 50 a day,
-5 an hour, 2 per company in 30 days, and `APPLY_KILL_SWITCH=true` stops everything.
+2 per company in 30 days (an hourly cap can be set with `HOURLY_APPLY_CAP`; 0 = none), and `APPLY_KILL_SWITCH=true` stops everything.
 
 Greenhouse, Ashby and Lever forms are automated; SmartRecruiters jobs go straight to "needs
 human". Applications you send yourself can be marked with "Mark as applied (by hand)" in admin.
