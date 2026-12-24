@@ -117,10 +117,10 @@ SCORING = {
     # bge-small similarities to the profile cluster between 0.67 and 0.79 (Dec 2026 data), so
     # the floor only trims the bottom tail; ranking and the LLM do the real selection.
     "MIN_SIMILARITY": 0.68,
-    "INDIA_BOOST": 0.05,  # added to similarity for India locations when ordering LLM calls
     "PER_COMPANY_PER_RUN": 5,  # stops one company's near-identical postings using the quota
     "DAILY_LLM_CAP": env.int("SCORE_DAILY_LLM_CAP", default=60),
     "REVIEW_MIN_SCORE": 60,  # LLM score needed to appear in the review console
+    "ABROAD_MIN_SCORE": env.int("ABROAD_MIN_SCORE", default=75),  # the same, for jobs abroad
 }
 
 # LLM

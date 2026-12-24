@@ -46,10 +46,11 @@ After each successful collection, `matching.tasks.score_jobs` runs three steps:
    naming another language, and jobs asking for more than 3 years or paying under 10 LPA.
 2. **Embeddings** (bge-small via fastembed, on the laptop) measure similarity to the profile.
 3. **Gemini** scores the best matches 0–100 with reasons, red flags and a resume version. India
-   jobs go first, each company gets at most 5 calls a run, and the free tier is paced to
+   jobs all go first, jobs abroad share the rest (at most 5 calls per company a run), and the free tier is paced to
    60 calls a day (`SCORE_DAILY_LLM_CAP`). Jobs not reached wait for the next run.
 
-Open **Review queue** in the admin each morning: jobs scoring 60+, best first. Approve, skip or
+Open **Review queue** in the admin each morning: India first, then abroad: jobs in India scoring
+60+, and jobs abroad scoring 75+ (`ABROAD_MIN_SCORE`), which usually need a visa sponsor. Approve, skip or
 block the company. Approved jobs appear under **Applications**; after applying by hand, use
 "Mark as applied".
 

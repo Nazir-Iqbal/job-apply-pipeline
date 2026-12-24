@@ -22,7 +22,7 @@ from core.models import Application
 from llm import LLMError
 from llm.base import JobInput
 from matching.models import CandidateProfile, LearnedAnswer, ResumeVariant
-from matching.scoring import _INDIA
+from matching.places import works_from_india
 
 from . import email_codes, forms
 from .answers import JOB_SPECIFIC, AnswerBook, looks_like_open_question, normalize, question_key
@@ -53,10 +53,6 @@ class Watched:
     source: str  # "" when it left the field empty
 
 
-# A job done from India even though the location doesn't say so.
-_REMOTE_FROM_INDIA = re.compile(r"remote.*\b(apac|asia|worldwide|global|anywhere)\b", re.I)
-
-
 def resume_path(app: Application) -> Path | None:
     variant = (
         ResumeVariant.objects.filter(key=app.resume_variant, active=True).first()
@@ -72,7 +68,7 @@ def fill_form(page: Page, app: Application, book: AnswerBook, drafter, profile: 
     job = app.job
     result, filled_keys, typed = Filled(), set(), {}
     resume = resume_path(app)
-    in_india = bool(_INDIA.search(job.location) or _REMOTE_FROM_INDIA.search(job.location))
+    in_india = works_from_india(job.location)
     sources = {}
     for f in forms.read_fields(page):
         if f.kind == "file":

@@ -186,17 +186,16 @@ def test_load_profile(db, tmp_path, settings):
     ]
 
 
-def test_queue_boosts_india_and_caps_each_company(company, profile, settings):
+def test_queue_puts_india_first_and_caps_each_company(company, profile, settings):
     settings.SCORING = {
         **settings.SCORING,
         "MIN_SIMILARITY": 0.5,
-        "INDIA_BOOST": 0.05,
         "PER_COMPANY_PER_RUN": 2,
     }
     other = Company.objects.create(name="Beta", platform="ashby", board_token="beta")
     for i in range(4):  # four near-identical postings from one company
         make_job(company, f"Backend Engineer {i} |0.80", location="Remote, Poland")
-    make_job(other, "AI Engineer |0.77", location="Bengaluru, India")  # 0.77 + 0.05 boost
+    make_job(other, "AI Engineer |0.77", location="Bengaluru, India")
     make_job(other, "Python Developer |0.79", location="London")
     llm = FakeLLM(
         dict.fromkeys([f"Backend Engineer {i} |0.80" for i in range(4)], 50)
@@ -216,3 +215,22 @@ def test_rule_changes_apply_to_the_backlog(company, profile, settings):
     counts = run_scoring(llm=FakeLLM({}), similarity_fn=fake_similarity, cap=10)
     assert counts["rule_recheck_drop"] == 1
     assert not JobScore.objects.get().rule_pass
+
+
+def test_review_puts_india_first_and_asks_more_of_jobs_abroad(company, settings):
+    settings.SCORING = {**settings.SCORING, "REVIEW_MIN_SCORE": 60, "ABROAD_MIN_SCORE": 75}
+    for title, location, score in (
+        ("Indiana", "Indianapolis, Indiana", 70),
+        ("London", "London", 90),
+        ("Pune", "Pune, Maharashtra", 62),
+        ("Apac", "Remote, APAC", 65),
+        ("Delhi low", "Delhi, India", 50),
+    ):
+        job = make_job(company, title, location=location)
+        JobScore.objects.create(job=job, rule_pass=True, llm_score=score)
+    assert [s.job.title for s in review_queryset()] == ["Apac", "Pune", "London"]
+
+
+def test_devops_counts_only_in_india(company):
+    assert evaluate(make_job(company, "DevOps Engineer", location="Pune, India"))[0]
+    assert not evaluate(make_job(company, "DevOps Engineer 2", location="Berlin"))[0]

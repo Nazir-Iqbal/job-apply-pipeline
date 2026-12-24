@@ -3,20 +3,17 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.admin.views.decorators import staff_member_required
-from django.db.models import Count, F, OuterRef, Q, Subquery
+from django.db.models import Count, F, OuterRef, Subquery
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
 from apply.platforms import application_url
+from matching.places import works_from_india
 from matching.scoring import review_queryset
 
 from .models import Application, ApplicationEvent, Job, PipelineRun
 
-INDIA = Q(
-    location__iregex=r"india|bengaluru|bangalore|pune|mumbai|hyderabad|chennai|gurgaon|"
-    r"gurugram|noida|delhi|kolkata|ahmedabad"
-)
 S = Application.Status
 
 
@@ -61,7 +58,9 @@ def dashboard(request):
         "review_waiting": review_queryset().count(),
         "to_apply": Application.objects.filter(status__in=TO_APPLY).count(),
         "open_jobs": open_jobs.count(),
-        "open_india": open_jobs.filter(INDIA).count(),
+        "open_india": sum(
+            works_from_india(place) for place in open_jobs.values_list("location", flat=True)
+        ),
         "new_today": open_jobs.filter(first_seen__gte=today).count(),
         "last_runs": [r for r in last_runs if r],
         "recent": Application.objects.select_related("job__company").order_by("-updated_at")[:15],
@@ -111,6 +110,7 @@ def apply_queue(request):
             {str(a.pk): [a.status, a.agent_label, a.agent_state, a.agent_note] for a in apps}
         )
     today = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+    apps = sorted(apps, key=lambda a: not works_from_india(a.job.location))  # India first
     rows = [(a, application_url(a.job) is not None) for a in apps]
     context = {
         **admin.site.each_context(request),

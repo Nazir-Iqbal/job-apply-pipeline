@@ -34,6 +34,9 @@ class ReviewAdmin(admin.ModelAdmin):
     actions = ["approve", "skip", "block_company"]
     list_per_page = 50
 
+    def get_ordering(self, request):
+        return ["-in_india", "-llm_score"]
+
     def get_queryset(self, request):
         return review_queryset().select_related("job__company", "resume_variant")
 

@@ -1,10 +1,10 @@
 """The scoring run: rule filter -> embedding similarity -> LLM score for the best matches."""
 
 import logging
-import re
 from collections import Counter
 
 from django.conf import settings
+from django.db.models import BooleanField, Case, Q, Value, When
 from django.utils import timezone
 
 from core.models import Job
@@ -14,16 +14,10 @@ from llm.gemini import SCORE_PROMPT_VERSION
 
 from . import embed
 from .models import CandidateProfile, JobScore, ResumeVariant
+from .places import IN_INDIA, works_from_india
 from .rules import evaluate
 
 log = logging.getLogger(__name__)
-
-
-_INDIA = re.compile(
-    r"\b(india|ind|bengaluru|bangalore|pune|mumbai|hyderabad|chennai|gurgaon|gurugram|noida|"
-    r"delhi|kolkata|ahmedabad)\b",
-    re.I,
-)
 
 
 def apply_rules() -> Counter:
@@ -69,28 +63,28 @@ def apply_similarity(profile: dict, similarity_fn=embed.similarities) -> int:
 def llm_queue(cap: int) -> list[JobScore]:
     """Which waiting jobs get an LLM call this run.
 
-    Similarity alone ranks near-identical postings together (one company posting the same role
-    in many countries), so India jobs get a boost and each company gets a few slots per run.
+    Every India job goes first, however similar: they are few and need no visa. Jobs abroad share
+    what is left, most similar first, with a few slots per company so that one posting the same
+    role in many countries doesn't use the quota.
     """
     cfg = settings.SCORING
     waiting = JobScore.objects.filter(
-        rule_pass=True,
-        llm_score__isnull=True,
-        similarity__gte=cfg["MIN_SIMILARITY"],
-        job__closed_at__isnull=True,
+        rule_pass=True, llm_score__isnull=True, job__closed_at__isnull=True
     ).select_related("job__company")
+    india, abroad = [], []
+    for score in sorted(waiting, key=lambda s: s.similarity or 0, reverse=True):
+        if works_from_india(score.job.location):
+            india.append(score)
+        elif (score.similarity or 0) >= cfg["MIN_SIMILARITY"]:
+            abroad.append(score)
 
-    def priority(s: JobScore) -> float:
-        return s.similarity + (cfg["INDIA_BOOST"] if _INDIA.search(s.job.location) else 0)
-
-    picked, per_company = [], Counter()
-    for score in sorted(waiting, key=priority, reverse=True):
-        if per_company[score.job.company_id] >= cfg["PER_COMPANY_PER_RUN"]:
-            continue
-        per_company[score.job.company_id] += 1
-        picked.append(score)
-        if len(picked) == cap:
+    picked, per_company = india[:cap], Counter()
+    for score in abroad:
+        if len(picked) >= cap:
             break
+        if per_company[score.job.company_id] < cfg["PER_COMPANY_PER_RUN"]:
+            per_company[score.job.company_id] += 1
+            picked.append(score)
     return picked
 
 
@@ -160,9 +154,23 @@ def run_scoring(llm: LLMClient | None = None, similarity_fn=None, cap: int | Non
 
 
 def review_queryset():
-    return JobScore.objects.filter(
-        llm_score__gte=settings.SCORING["REVIEW_MIN_SCORE"],
-        job__closed_at__isnull=True,
-        job__company__blocked=False,
-        job__application__isnull=True,
+    """Jobs waiting for a decision, India first. Jobs abroad usually need a visa sponsor, so they
+    need a higher score to be worth one of the day's applications."""
+    cfg = settings.SCORING
+    return (
+        JobScore.objects.filter(
+            job__closed_at__isnull=True,
+            job__company__blocked=False,
+            job__application__isnull=True,
+        )
+        .annotate(
+            in_india=Case(
+                When(IN_INDIA, then=Value(True)), default=Value(False), output_field=BooleanField()
+            )
+        )
+        .filter(
+            Q(in_india=True, llm_score__gte=cfg["REVIEW_MIN_SCORE"])
+            | Q(llm_score__gte=cfg["ABROAD_MIN_SCORE"])
+        )
+        .order_by("-in_india", "-llm_score", "-similarity")
     )
