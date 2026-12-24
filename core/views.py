@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from django.conf import settings
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.db.models import Count, F, OuterRef, Subquery
 from django.http import JsonResponse
@@ -9,6 +9,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
 from apply.platforms import application_url
+from collectors.links import add_link
+from collectors.platforms import make_client
 from matching.places import works_from_india
 from matching.scoring import review_queryset
 
@@ -88,6 +90,16 @@ def apply_queue(request):
             for app in idle:
                 if application_url(app.job) is not None:
                     app.set_agent(Agent.AUTO)
+            return redirect("apply_queue")
+        if action == "add_links":
+            boards = {}
+            with make_client() as client:
+                for line in filter(None, map(str.strip, request.POST.get("links", "").split("\n"))):
+                    added, text = add_link(line, client, boards)
+                    if added:
+                        messages.success(request, f"Added: {text}")
+                    else:
+                        messages.warning(request, text)
             return redirect("apply_queue")
         app = get_object_or_404(Application, pk=request.POST.get("id"), status__in=TO_APPLY)
         if action == "open":

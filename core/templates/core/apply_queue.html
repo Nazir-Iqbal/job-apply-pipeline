@@ -26,6 +26,9 @@
   .apply button.big { padding: 9px 16px; font-size: 14px; }
   .apply button.plain { background: none; border: 1px solid var(--hairline-color);
                         padding: 5px 10px; border-radius: 4px; color: var(--body-fg); }
+  .apply .add { margin: 0 0 6px; }
+  .apply .add summary { cursor: pointer; font-weight: 600; }
+  .apply .add textarea { width: 100%; box-sizing: border-box; margin: 6px 0; font-family: monospace; }
   .apply button:disabled { opacity: .5; cursor: default; }
 </style>
 {% endblock %}
@@ -47,6 +50,19 @@
         Apply to all automatically ({{ automatable }})</button>
     </form>
   </div>
+
+  <details class="add" open>
+    <summary>Add job links</summary>
+    <form method="post">
+      {% csrf_token %}
+      <label class="sub" for="links">One job per line: <code>link | company | title | location</code>.
+        Greenhouse, Ashby and Lever links are filled in for you; for any other link, add the company
+        and title and apply on the site.</label>
+      <textarea id="links" name="links" rows="3" required
+        placeholder="https://jobs.lever.co/acme/... | Acme | Backend Engineer | Pune"></textarea>
+      <button class="primary" name="action" value="add_links">Add to Ready to apply</button>
+    </form>
+  </details>
 
   {% for heading, sub, rows in sections %}{% if rows or forloop.last %}
   <h2>{{ heading }} ({{ rows|length }})</h2>
@@ -110,7 +126,9 @@
     }
   }
   paint();
+  const links = document.getElementById("links");
   setInterval(async () => {
+    if (links.value.trim()) return;  // a reload would lose the links being pasted
     const res = await fetch("?format=json", {credentials: "same-origin"});
     if (!res.ok) return;
     const data = await res.json();
