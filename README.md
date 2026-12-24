@@ -78,10 +78,14 @@ answer and a screenshot on the application:
   from `answers.json` in its order; a bank entry with an empty answer is left for you
 - open questions ("Why do you want to join us?"), required or optional: drafted by the LLM from
   the profile only (`LLM_DRAFT_MODEL`); if the profile doesn't answer it, it is left for you
-- answers you gave before: while a form is open in the browser helper, whatever you type into a
-  field the pipeline left empty, or a draft you edit, is saved when the application goes through
-  (admin: **Learned answers**). Short answers are reused everywhere; free-text answers are reused
-  as written at the same company and given to the LLM as a starting point elsewhere
+- answers you gave before (admin: **Learned answers**): in the browser helper, whatever you type,
+  pick or tick (text, dropdowns, radio buttons, Yes/No buttons, checkboxes) is saved when the
+  application goes through, or when you close the tab. Correcting an answer the pipeline filled is
+  saved too and is used instead of the answer bank next time. Free text is reused as written only at
+  the same company. Visa, work-authorization and location rules depend on the job's country, so
+  changing one of those counts for that job only
+- checkboxes are declarations: only privacy notices are ticked, or boxes you ticked before on the
+  same question
 
 **Apply page** (http://localhost:8000/admin/apply/): every approved job, best score first.
 Start the browser helper once and leave it running:

@@ -1,21 +1,24 @@
 import pytest
 
-from apply.answers import AnswerBook, looks_like_open_question
+from apply.answers import AnswerBook, looks_like_open_question, question_key
 from apply.limits import blocked_reason
 from apply.platforms import application_url
 from core.models import Application, Company, Job
-from matching.models import Answer
+from matching.models import Answer, LearnedAnswer
 
 
-def book():
-    rows = [
+def book_rows():
+    return [
         Answer(key="first_name", label="First name", answer="Test", patterns=["^first name"]),
         Answer(key="notice", label="Notice", answer="30 days", patterns=["notice period"]),
         Answer(key="ref", label="Referee", answer="", patterns=["referee"]),
         Answer(key="years_experience", label="Years", answer="2", patterns=["how many years"]),
         Answer(key="past_employers", label="Past", answer="Acme Corp; Globex", patterns=[]),
     ]
-    return AnswerBook(rows, home="pune, india")
+
+
+def book():
+    return AnswerBook(book_rows(), home="pune, india")
 
 
 def test_bank_match_in_order_and_empty_means_unknown():
@@ -110,3 +113,53 @@ def test_limits(app, settings):
         job=open_form, status=Application.Status.APPROVED, agent_state="open"
     )
     assert blocked_reason(app).hand_over  # a form already open for the company counts too
+
+
+def test_where_i_live_and_visa_questions():
+    b = book()
+    ask = lambda q, india=False: b.resolve(q, "Acme", india)  # noqa: E731
+    here = "Are you authorized to work in the country you currently reside in?"
+    assert ask(here).value == "Yes"
+    typo = "Do you, now or in the future, require sponorship to work in the country you currently"
+    assert ask(typo + " reside in?").value == "No"
+    permit = (
+        "Do you require a work permit, visa, or additional right to work support for the country"
+    )
+    assert ask(permit).value == "Yes"
+    assert ask("Are you authorized to work in the US without sponsorship?").value == "No"
+    assert ask("Are you authorized to work in the United States?", True).value == "No"
+    assert ask("Do you currently live in Poland?").value == "No"
+    assert ask("If located in the US, in what city and state do you reside?*").value == "N/A"
+
+
+def test_rules_do_not_guess():
+    b = book()
+    ask = lambda q: b.resolve(q, "Acme", True)  # noqa: E731
+    assert ask("Are you at least 18 years of age?") is None  # not about experience
+    assert ask("Do you have at least 2 years of experience?").value == "Yes"
+    assert ask("Do you have at least 2 years of Go experience?") is None
+    assert ask("Do you have at least 5 years of Go experience?").value == "No"
+    assert ask("Have you ever worked with Kubernetes?") is None
+    assert b.resolve("Have you ever worked at Initech?", "Initech", True).value == "No"
+
+
+def test_yes_is_not_an_answer_to_a_what_question():
+    rows = [Answer(key="relocation", label="R", answer="Yes", patterns=["relocat"])]
+    b = AnswerBook(rows)
+    q = "What is the address you plan to work from? If you would need to relocate, say so."
+    assert b.resolve(q, "Acme", False) is None
+    assert b.resolve("Are you open to relocation?", "Acme", False).value == "Yes"
+
+
+def test_learned_answer_beats_the_bank_and_hear_about_is_shared():
+    learned = [
+        LearnedAnswer(question=question_key("Notice period", "Acme"), answer="45 days"),
+        LearnedAnswer(
+            question=question_key("How did you hear about Acme?", "Acme"), answer="Event"
+        ),
+        LearnedAnswer(question=question_key("Do you use Acme?", "Acme"), answer="No"),
+    ]
+    b = AnswerBook(book_rows(), learned=learned)
+    assert b.resolve("Notice period", "Globex", True).value == "45 days"
+    assert b.resolve("How did you hear about Globex?", "Globex", True).value == "Event"
+    assert b.resolve("Do you use Globex?", "Globex", True) is None

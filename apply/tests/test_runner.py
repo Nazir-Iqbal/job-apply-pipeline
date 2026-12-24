@@ -205,7 +205,9 @@ def test_serve_learns_answers_nazir_gives(setup):
     hard = "Tell us about a hard problem you solved"
     assert book.resolve(hard, "Acme", True).value == "Scaled our auth platform."
     assert book.resolve(hard, "Globex", True) is None
-    assert book.earlier_answer(hard) == "Scaled our auth platform."  # given to the drafter
+    assert (
+        book.earlier_answer(hard, "Globex") == "Scaled our auth platform."
+    )  # given to the drafter
 
 
 SPAM_FORM = FORM.replace(
@@ -289,3 +291,79 @@ def test_serve_auto_enters_the_emailed_code(setup, monkeypatch):
     assert asked == ["Acme"]
     assert setup.status == Application.Status.SUBMITTED
     assert any("entered the security code" in line for line in lines)
+
+
+CHOICES = """
+<html><body><form onsubmit="event.preventDefault();
+  document.body.innerHTML = '<h1>Thank you for applying!</h1>';">
+  <fieldset><label class="_required_x" for="r">Are you authorized to work where you currently
+    reside? Think of the country you currently reside in.</label>
+    <div><input type="radio" name="r" id="r-0"><label for="r-0">Yes </label></div>
+    <div><input type="radio" name="r" id="r-1"><label for="r-1">No</label></div></fieldset>
+  <fieldset><label class="_required_x" for="o">Can you work from our office?</label>
+    <div><input type="radio" name="o" id="o-0" hidden><label for="o-0">Yes, daily</label></div>
+    <div><input type="radio" name="o" id="o-1" hidden><label for="o-1">Not now</label></div>
+  </fieldset>
+  <fieldset aria-required="true"><legend>Do any of these apply? *</legend>
+    <div><input type="checkbox" name="c[]" id="c[]_1"><label for="c[]_1">Resident of Russia and not
+      willing to relocate</label></div>
+    <div><input type="checkbox" name="c[]" id="c[]_2"><label for="c[]_2">None of the above</label>
+    </div></fieldset>
+  <fieldset><label class="_required_x" for="p">We process data under our Privacy Notice.</label>
+    <div><input type="checkbox" name="I Acknowledge" id="p-0"><label for="p-0">I Acknowledge</label>
+    </div></fieldset>
+  <fieldset><label class="_x" for="k">Confidential Information</label>
+    <div><input type="checkbox" name="k" id="k-0"><label for="k-0">I acknowledge and agree</label>
+    </div></fieldset>
+  <label for="n">Notice period</label><input id="n">
+  <button type="submit">Submit application</button></form></body></html>
+"""
+
+
+def test_radio_and_checkbox_answers_are_filled_and_learned(setup):
+    Answer.objects.create(key="relocation", label="R", answer="Yes", patterns=["relocat"])
+    Answer.objects.create(
+        key="privacy_ack", label="P", answer="Yes", patterns=["privacy notice", "i ack"]
+    )
+    Answer.objects.create(key="notice", label="N", answer="30 days", patterns=["notice period"])
+    other = Company.objects.create(name="Globex", platform="greenhouse", board_token="globex")
+    second = Application.objects.create(
+        job=Job.objects.create(company=other, external_id="2", title="T", url="u"),
+        status=Application.Status.APPROVED,
+    )
+    office, applies = "Can you work from our office?", "Do any of these apply? *"
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context()
+        ctx.route(
+            "https://job-boards.greenhouse.io/**",
+            lambda r: r.fulfill(body=CHOICES, content_type="text/html"),
+        )
+        tabs, book = {}, AnswerBook()
+        setup.set_agent(Application.Agent.REQUESTED)
+        serve_once(ctx, tabs, book, FakeDrafter(), {})
+        page = tabs[setup.pk].page
+        assert page.is_checked("#r-0") and page.is_checked("#p-0")
+        assert not page.is_checked("#k-0")  # only privacy notices are accepted for him
+        assert not page.is_checked("[id='c[]_1']")  # never ticked because it says "relocate"
+        setup.refresh_from_db()
+        assert office in setup.agent_note and applies in setup.agent_note
+
+        page.click("label[for='o-0']")
+        page.click("[id='c[]_2']")
+        page.fill("#n", "45 days")  # corrects an answer from the bank
+        # Submitted before the helper looks at the tab again: nothing may be lost.
+        page.get_by_role("button", name="Submit application").click()
+        lines = serve_once(ctx, tabs, book, FakeDrafter(), {})
+        assert "learned 3 answer(s)" in lines[0]
+
+        second.set_agent(Application.Agent.REQUESTED)
+        serve_once(ctx, tabs, AnswerBook(), FakeDrafter(), {})
+        page = tabs[second.pk].page
+        assert page.is_checked("#o-0") and page.is_checked("[id='c[]_2']")
+        assert not page.is_checked("[id='c[]_1']")
+        assert page.input_value("#n") == "45 days"
+        second.refresh_from_db()
+        assert second.agent_note == ""  # nothing left to answer
+        browser.close()
+        connections.close_all()

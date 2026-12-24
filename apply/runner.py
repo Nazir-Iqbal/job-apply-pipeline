@@ -7,6 +7,7 @@ bank, a rule, or a draft written from the profile is left for Nazir.
 
 import logging
 import os
+import re
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -24,7 +25,7 @@ from matching.models import CandidateProfile, LearnedAnswer, ResumeVariant
 from matching.scoring import _INDIA
 
 from . import email_codes, forms
-from .answers import AnswerBook, looks_like_open_question, normalize
+from .answers import JOB_SPECIFIC, AnswerBook, looks_like_open_question, normalize, question_key
 from .limits import blocked_reason
 from .platforms import application_url
 
@@ -41,7 +42,19 @@ class Filled:
     answers: dict = field(default_factory=dict)  # label -> {"value", "source"}
     missing: list = field(default_factory=list)  # required labels left for Nazir
     screenshot: str = ""
-    watch: dict = field(default_factory=dict)  # key -> label: fields Nazir answers or may edit
+    watch: dict = field(default_factory=dict)  # key -> Watched: every question on the form
+
+
+@dataclass
+class Watched:
+    label: str
+    kind: str
+    value: str  # what the pipeline left in the field
+    source: str  # "" when it left the field empty
+
+
+# A job done from India even though the location doesn't say so.
+_REMOTE_FROM_INDIA = re.compile(r"remote.*\b(apac|asia|worldwide|global|anywhere)\b", re.I)
 
 
 def resume_path(app: Application) -> Path | None:
@@ -59,16 +72,17 @@ def fill_form(page: Page, app: Application, book: AnswerBook, drafter, profile: 
     job = app.job
     result, filled_keys, typed = Filled(), set(), {}
     resume = resume_path(app)
-    in_india = bool(_INDIA.search(job.location))
+    in_india = bool(_INDIA.search(job.location) or _REMOTE_FROM_INDIA.search(job.location))
+    sources = {}
     for f in forms.read_fields(page):
         if f.kind == "file":
             if f.is_resume and resume and forms.fill(page, f, str(resume)):
                 filled_keys.add(f.key)
                 result.answers[f.label or "Resume"] = {"value": resume.name, "source": "resume"}
             continue
-        if f.kind == "radio" or (f.kind != "checkbox" and not f.empty):
+        if not f.empty:
             continue
-        resolved = book.resolve(f.label, job.company.name, in_india)
+        resolved = _resolve(book, f, job.company.name, in_india)
         value, source = (resolved.value, resolved.source) if resolved else ("", "")
         if (
             not value
@@ -78,7 +92,9 @@ def fill_form(page: Page, app: Application, book: AnswerBook, drafter, profile: 
             and f.kind in ("textarea", "text")
             and looks_like_open_question(f.label)
         ):
-            earlier = book.earlier_answer(f.label)  # his answer at another company, if any
+            earlier = book.earlier_answer(
+                f.label, job.company.name
+            )  # his answer at another company, if any
             context = (
                 {**profile, "earlier_answer_to_this_question": earlier} if earlier else profile
             )
@@ -88,13 +104,35 @@ def fill_form(page: Page, app: Application, book: AnswerBook, drafter, profile: 
             filled_keys.add(f.key)
             result.answers[f.label or f.key] = {"value": value, "source": source}
             typed[f.key] = value
-        if f.label and f.kind != "checkbox" and (not filled or source == "draft"):
-            result.watch[f.key] = f.label
+            sources[f.key] = source
     for f in forms.read_fields(page):  # a later field (e.g. resume autofill) can clear earlier ones
         if f.key in typed and f.kind in forms.TEXT_KINDS and f.empty:
             forms.fill(page, f, typed[f.key])
+    result.watch = {
+        f.key: Watched(f.label, f.kind, f.value, sources.get(f.key, ""))
+        for f in forms.read_fields(page)
+        if f.label and f.kind != "file"
+    }
     result.missing = forms.unfilled_required(page, filled_keys)
     return result
+
+
+def _resolve(book: AnswerBook, f: forms.Field, company: str, in_india: bool):
+    """The answer for one field. Tick boxes are declarations, so they are only ticked for a
+    privacy acknowledgement or when Nazir ticked the same ones on an earlier form."""
+    alone = len(f.options) == 1  # one box or button to agree with the text above it
+    if f.kind not in ("checkbox", "checkboxes") and not alone:
+        return book.resolve(f.label, company, in_india)
+    labels = [f.label] + ([f.options[0]["label"]] if alone else [])
+    privacy = re.search(r"privacy|personal (data|information)", " ".join(labels), re.I)
+    for label in labels:
+        found = book.resolve(label, company, in_india)
+        if found and (
+            found.source in ("learned", "bank:demographics")
+            or (found.source == "bank:privacy_ack" and privacy)
+        ):
+            return found
+    return None
 
 
 def _draft(drafter, question, job, profile) -> tuple[str, str]:
@@ -346,6 +384,8 @@ def serve_once(
             _hand_over(app, A.FAILED, f"Could not fill the form: {exc}")
             lines.append(f"- {name}: could not fill ({str(exc)[:80]})")
             continue
+        tab = Tab(page, filled.watch)
+        forms.watch(page, tab.note)
         missing = "; ".join(filled.missing)
         platform = app.job.company.get_platform_display()
         flagged = flagged if flagged is not None else set()
@@ -371,6 +411,7 @@ def serve_once(
                         settings.APPLY["SUCCESS_WAIT_SECONDS"],
                     )
             if done and forms.submitted(page):
+                _learn(app, tab, book)
                 app.screenshot_path = screenshot(page, app, "submitted")
                 app.save(update_fields=["screenshot_path", "updated_at"])
                 app.move_to(S.SUBMITTED, note="Submitted automatically from the Apply page")
@@ -406,7 +447,7 @@ def serve_once(
         if not auto or "Needs you" in note or "Still to answer" in note:
             page.bring_to_front()  # call Nazir to the form that needs him
             print("\a", end="", flush=True)  # terminal bell
-        tabs[app.pk] = Tab(page, filled.watch)
+        tabs[app.pk] = tab
         lines.append(f"- {name}: {note or 'filled, finish it in the browser'}")
 
     for pk, tab in list(tabs.items()):
@@ -419,7 +460,10 @@ def serve_once(
             app.set_agent(A.IDLE)
         elif tab.page.is_closed():
             del tabs[pk]
+            learned = _learn(app, tab, book, drafts=False)  # keep what he filled in anyway
             app.set_agent(A.IDLE, "Tab closed before a confirmation was seen")
+            if learned:
+                lines.append(f"- {name}: tab closed, learned {learned} answer(s)")
         elif forms.submitted(tab.page):
             del tabs[pk]
             learned = _learn(app, tab, book)
@@ -456,41 +500,65 @@ class Tab:
     (or drafted), so those answers can be learned once the application goes through."""
 
     page: Page
-    watch: dict  # key -> label
+    watch: dict  # key -> Watched
     seen: dict = field(default_factory=dict)  # key -> latest value in that field
     opened: object = field(default_factory=timezone.now)  # codes emailed after this are his
     code_tried: bool = False
 
+    def note(self, fields: list):
+        for f in fields:
+            if f.key not in self.watch:
+                continue
+            if f.value:
+                self.seen[f.key] = f.value
+            elif f.kind in ("checkbox", "checkboxes"):  # unticked again
+                self.seen.pop(f.key, None)
+
 
 def _note_values(tab: Tab):
     try:
-        for f in forms.read_fields(tab.page):
-            if f.key in tab.watch and f.value:
-                tab.seen[f.key] = f.value
+        tab.note(forms.read_fields(tab.page))
     except PlaywrightError:  # the tab is navigating or closing
         pass
 
 
-def _learn(app: Application, tab: Tab, book: AnswerBook) -> int:
-    """Save Nazir's answers from a submitted form so the same questions are answered next time."""
+def _same(a: str, b: str) -> bool:
+    """Equal apart from formatting (a phone box adds spaces to the number)."""
+    return re.sub(r"\W", "", a).lower() == re.sub(r"\W", "", b).lower()
+
+
+def _learn(app: Application, tab: Tab, book: AnswerBook, drafts: bool = True) -> int:
+    """Save the answers Nazir gave or corrected, in any kind of field, plus drafts he sent
+    (drafts=True), so the same questions are answered next time."""
     company = app.job.company.name
-    answers = dict(app.answers)
+    answers, learned = dict(app.answers), 0
     for key, value in tab.seen.items():
-        label = tab.watch[key]
+        w = tab.watch[key]
+        if _same(value, w.value):
+            if w.source != "draft" or not drafts:
+                continue
+        else:
+            answers[w.label] = {"value": value, "source": "you"}
+        # Visa and location rules depend on the job's country: his change is for this job only.
+        if w.source.startswith("rule:") or JOB_SPECIFIC.search(normalize(w.label)):
+            continue
+        written = w.kind in forms.TEXT_KINDS and looks_like_open_question(w.label)
+        about_them = company.lower() in f"{w.label} {value}".lower()
         known, _ = LearnedAnswer.objects.update_or_create(
-            question=normalize(label)[:300],
+            question=question_key(w.label, company),
             defaults={
-                "label": label[:300],
+                "label": w.label[:300],
                 "answer": value,
                 "company": company,
-                "open_question": looks_like_open_question(label),
+                "open_question": written
+                and (w.kind == "textarea" or len(value) > 80 or about_them),
             },
         )
         book.learned[known.question] = known
-        answers[label] = {"value": value, "source": "you"}
+        learned += 1
     app.answers = answers
     app.save(update_fields=["answers", "updated_at"])
-    return len(tab.seen)
+    return learned
 
 
 def _hand_over(app: Application, state: str, note: str):

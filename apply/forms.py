@@ -2,7 +2,7 @@
 their visible labels, so Greenhouse, Ashby and Lever forms go through the same code."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from playwright.sync_api import Page
@@ -29,34 +29,79 @@ FIELDS_JS = r"""
       ? lab.innerText : lab.innerText.slice(0, 200);
     return el.getAttribute('aria-label') || el.placeholder || '';
   };
+  const clean = (t) => (t || '').replace(/\s+/g, ' ').trim();
+  const keyOf = (el) => el.id ? `#${CSS.escape(el.id)}` : (el.name ? `[name="${el.name}"]` : null);
+  const optionLabel = (el) => {
+    const l = (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`))
+      || el.closest('label');
+    return clean(l ? l.innerText : (el.getAttribute('aria-label') || el.value));
+  };
+  // The question above a set of radio buttons or checkboxes: a title that is not an option.
+  const groupTitle = (inputs) => {
+    const ids = new Set(inputs.map(i => i.id).filter(Boolean));
+    let box = inputs[0].parentElement;
+    for (let depth = 0; box && depth < 7; depth++, box = box.parentElement) {
+      if (box.tagName === 'FORM' || box.tagName === 'BODY') break;
+      const title = [...box.querySelectorAll('legend, label, .application-label')]
+        .find(t => !ids.has(t.htmlFor) && !t.querySelector('input') && clean(t.innerText));
+      if (title) return {title, box};
+    }
+    return null;
+  };
   const out = [];
+  const grouped = new Set();
   for (const el of document.querySelectorAll('input, textarea, select')) {
+    if (grouped.has(el)) continue;
     // Ashby's Yes/No questions: two buttons with aria-pressed and a hidden checkbox.
     const group = el.type === 'checkbox' && el.closest('[role=group]');
     const pressed = group && group.querySelector('button[aria-pressed="true"]');
     const yesno = group && group.querySelector('button[aria-pressed]');
+    if (!yesno && (el.type === 'radio' || el.type === 'checkbox')) {
+      const set = el.closest('fieldset');
+      const inputs = el.type === 'radio'
+        ? [...document.querySelectorAll('input[type=radio]')].filter(i => i.name === el.name)
+        : (set ? [...set.querySelectorAll('input[type=checkbox]')] : [el]);
+      const found = keyOf(el) && (el.type === 'radio' || set) && groupTitle(inputs);
+      if (found) {
+        inputs.forEach(i => grouped.add(i));
+        const {title, box} = found;
+        const label = clean(title.innerText);
+        out.push({
+          key: keyOf(el), kind: el.type === 'radio' ? 'radio' : 'checkboxes',
+          label: label.slice(0, 300), name: el.name || '', id: el.id || '',
+          required: inputs.some(i => i.required) || /\*\s*$/.test(label)
+            || /required/i.test(title.className) || box.getAttribute('aria-required') === 'true',
+          options: inputs.map(i => ({label: optionLabel(i), id: i.id, key: keyOf(i)})),
+          empty: !inputs.some(i => i.checked),
+          value: inputs.filter(i => i.checked).map(optionLabel).join(' | '),
+        });
+        continue;
+      }
+    }
     const kind = yesno ? 'yesno'
       : el.tagName === 'SELECT' ? 'select'
       : el.getAttribute('role') === 'combobox' ? 'combobox'
       : el.tagName === 'TEXTAREA' ? 'textarea' : (el.type || 'text');
     if (['hidden', 'submit', 'button', 'reset', 'image'].includes(kind)) continue;
-    const key = el.id ? `#${CSS.escape(el.id)}` : (el.name ? `[name="${el.name}"]` : null);
+    const key = keyOf(el);
     if (!key || /recaptcha|hcaptcha|iti-\d|search-input/i.test(key)) continue;
     const lab = labelEl(el);
-    const label = (labelFor(el, lab) || '').replace(/\s+/g, ' ').trim();
+    const label = clean(labelFor(el, lab));
     // Required: the attribute, a trailing *, or (Ashby) a "required" class on the label.
     const required = el.required || el.getAttribute('aria-required') === 'true'
       || /\*\s*$/.test(label) || !!(lab && /required/i.test(lab.className));
-    // What a person sees: the chosen option for dropdowns, the text for everything else.
-    const box = el.closest('[class*=control], [class*=container]');
-    const picked = box && box.querySelector('[class*=singleValue], [class*=single-value]');
+    // What a person sees. In a react-select the text box only holds the search text ("indi"),
+    // so the chosen option is read from beside it.
+    const control = kind === 'combobox' && el.closest('[class*=control]');
+    const picked = control && [...control.querySelectorAll(
+      '[class*=singleValue], [class*=single-value], [class*=multi-value__label]')];
     const shown = kind === 'yesno' ? (pressed ? pressed.innerText : '')
       : kind === 'select' ? (el.value ? el.selectedOptions[0].text : '')
-      : kind === 'combobox' ? (picked ? picked.innerText : el.value)
+      : kind === 'checkbox' || kind === 'radio' ? (el.checked ? 'Yes' : '')
+      : control ? picked.map(x => x.innerText).join(' | ')
       : el.value;
     out.push({key, kind, label: label.slice(0, 300), required, name: el.name || '', id: el.id || '',
-              empty: kind === 'yesno' ? !pressed : !el.value,
-              value: (shown || '').trim().slice(0, 4000)});
+              options: [], empty: !clean(shown), value: (shown || '').trim().slice(0, 4000)});
   }
   return out;
 }
@@ -85,11 +130,36 @@ class Field:
     id: str
     empty: bool
     value: str = ""
+    options: list = field(default_factory=list)  # radio, checkboxes: [{label, id, key}]
 
     @property
     def is_resume(self) -> bool:
         hint = f"{self.name} {self.id} {self.label}".lower()
         return self.kind == "file" and ("resume" in hint or "cv" in hint.split())
+
+
+# Reports every change to the form as it happens, so nothing typed or clicked is missed while the
+# helper is busy with another tab, or when Submit replaces the form right after.
+WATCH_JS = (
+    "() => { const read = "
+    + FIELDS_JS.strip()
+    + """;
+  const send = () => { try { window.pipelineNote(read()); } catch (e) {} };
+  let timer;
+  document.addEventListener('input', () => {
+    clearTimeout(timer); timer = setTimeout(send, 200);
+  }, true);
+  for (const event of ['change', 'click']) {
+    document.addEventListener(event, () => { send(); setTimeout(send, 150); }, true);
+  }
+}"""
+)
+
+
+def watch(page: Page, on_change):
+    """Call on_change(fields) with the form's current values whenever they change."""
+    page.expose_binding("pipelineNote", lambda _, raw: on_change([Field(**r) for r in raw]))
+    page.evaluate(WATCH_JS)
 
 
 def read_fields(page: Page) -> list[Field]:
@@ -120,9 +190,22 @@ def fill(page: Page, field: Field, value: str) -> bool:
             if pick is None:
                 return False
             buttons.nth(texts.index(pick)).click()
+        elif field.kind in ("radio", "checkboxes"):
+            labels = [o["label"] for o in field.options]
+            if len(labels) == 1 and value.lower() == "yes":  # a lone "I acknowledge"
+                picks = labels
+            elif field.kind == "radio" or value.lower() == "prefer not to say":
+                picks = [_best_option(labels, value)]
+            else:  # several can apply: only options that match word for word
+                picks = [v if v in labels else None for v in value.split(" | ")]
+            if None in picks:
+                return False
+            for pick in picks:
+                _tick(page, field.options[labels.index(pick)])
         elif field.kind == "checkbox":  # e.g. "I acknowledge the privacy notice"
-            if value.lower() == "yes":
-                loc.check()
+            if value.lower() != "yes":
+                return False
+            loc.check()
         elif field.kind == "select":
             options = loc.locator("option").all_inner_texts()
             match = _best_option(options, value)
@@ -153,9 +236,24 @@ def fill(page: Page, field: Field, value: str) -> bool:
     return True
 
 
+def _tick(page: Page, option: dict):
+    """Select a radio button or checkbox."""
+    box = page.locator(option["key"]).first
+    if box.is_checked():
+        return
+    try:
+        box.check(force=True, timeout=1500)
+    except Exception:  # hidden behind a styled label: click its corner, away from any link in it
+        page.locator(f'label[for="{option["id"]}"]').first.click(position={"x": 3, "y": 3})
+    page.wait_for_timeout(100)
+    if not box.is_checked():  # the site undid it: leave it for Nazir
+        raise ValueError(f"could not select {option['label']!r}")
+
+
 # Ways forms phrase a plain answer as a longer option ("I have never been employed by ...").
 _SYNONYMS = {
     "no": ("never", "not "),
+    "company careers page": ("careers", "company website", "job board"),
     "prefer not to say": ("decline", "not wish", "don't wish", "do not wish", "prefer not"),
 }
 
@@ -165,7 +263,7 @@ def _best_option(options: list[str], value: str) -> str | None:
     want = value.lower()
     loose = len(want) > 3  # "No" must not match inside "I do not know"
     for test in (
-        lambda o: o == want,
+        lambda o: o == want or (want, o) == ("male", "man"),
         lambda o: o in ("yes", "no") and want.startswith((o + " ", o + ",")),  # "Yes, open to.."
         lambda o: o.startswith(want + " ") or o.startswith(want + ",") or o.startswith(want + "-"),
         lambda o: loose and want in o,
@@ -185,10 +283,7 @@ def unfilled_required(page: Page, filled: set[str]) -> list[str]:
     return [
         f.label or f.key
         for f in read_fields(page)
-        if f.required
-        and f.kind not in ("checkbox", "radio")
-        and not (f.kind == "combobox" and f.key in filled)
-        and f.empty
+        if f.required and not (f.kind == "combobox" and f.key in filled) and f.empty
     ]
 
 
