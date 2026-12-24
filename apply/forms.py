@@ -10,42 +10,53 @@ from playwright.sync_api import Page
 # Collects every fillable field with the text a person would read as its label.
 FIELDS_JS = r"""
 () => {
-  const labelFor = (el) => {
-    if (el.id) {
-      const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-      if (l) return l.innerText;
-    }
-    const by = el.getAttribute('aria-labelledby');
-    if (by) {
-      return by.split(' ').map(i => (document.getElementById(i) || {}).innerText || '').join(' ');
+  const labelEl = (el) => {
+    for (const ref of [el.id, el.name]) {
+      if (!ref) continue;
+      const l = document.querySelector(`label[for="${CSS.escape(ref)}"]`);
+      if (l) return l;
     }
     const wrap = el.closest(
       'label, fieldset, .field, [class*=field], [class*=Field], [class*=question]');
-    if (wrap) {
-      const l = wrap.querySelector('label, legend');
-      return l ? l.innerText : wrap.innerText.slice(0, 200);
+    return wrap ? (wrap.querySelector('label, legend') || wrap) : null;
+  };
+  const labelFor = (el, lab) => {
+    const by = el.getAttribute('aria-labelledby');
+    if (by && !(el.id && lab && lab.htmlFor === el.id)) {
+      return by.split(' ').map(i => (document.getElementById(i) || {}).innerText || '').join(' ');
     }
+    if (lab) return lab.tagName === 'LABEL' || lab.tagName === 'LEGEND'
+      ? lab.innerText : lab.innerText.slice(0, 200);
     return el.getAttribute('aria-label') || el.placeholder || '';
   };
   const out = [];
   for (const el of document.querySelectorAll('input, textarea, select')) {
-    const kind = el.tagName === 'SELECT' ? 'select'
+    // Ashby's Yes/No questions: two buttons with aria-pressed and a hidden checkbox.
+    const group = el.type === 'checkbox' && el.closest('[role=group]');
+    const pressed = group && group.querySelector('button[aria-pressed="true"]');
+    const yesno = group && group.querySelector('button[aria-pressed]');
+    const kind = yesno ? 'yesno'
+      : el.tagName === 'SELECT' ? 'select'
       : el.getAttribute('role') === 'combobox' ? 'combobox'
       : el.tagName === 'TEXTAREA' ? 'textarea' : (el.type || 'text');
     if (['hidden', 'submit', 'button', 'reset', 'image'].includes(kind)) continue;
     const key = el.id ? `#${CSS.escape(el.id)}` : (el.name ? `[name="${el.name}"]` : null);
     if (!key || /recaptcha|hcaptcha|iti-\d|search-input/i.test(key)) continue;
-    const label = (labelFor(el) || '').replace(/\s+/g, ' ').trim();
+    const lab = labelEl(el);
+    const label = (labelFor(el, lab) || '').replace(/\s+/g, ' ').trim();
+    // Required: the attribute, a trailing *, or (Ashby) a "required" class on the label.
     const required = el.required || el.getAttribute('aria-required') === 'true'
-      || /\*\s*$/.test(label);
+      || /\*\s*$/.test(label) || !!(lab && /required/i.test(lab.className));
     // What a person sees: the chosen option for dropdowns, the text for everything else.
     const box = el.closest('[class*=control], [class*=container]');
     const picked = box && box.querySelector('[class*=singleValue], [class*=single-value]');
-    const shown = kind === 'select' ? (el.value ? el.selectedOptions[0].text : '')
+    const shown = kind === 'yesno' ? (pressed ? pressed.innerText : '')
+      : kind === 'select' ? (el.value ? el.selectedOptions[0].text : '')
       : kind === 'combobox' ? (picked ? picked.innerText : el.value)
       : el.value;
     out.push({key, kind, label: label.slice(0, 300), required, name: el.name || '', id: el.id || '',
-              empty: !el.value, value: (shown || '').trim().slice(0, 4000)});
+              empty: kind === 'yesno' ? !pressed : !el.value,
+              value: (shown || '').trim().slice(0, 4000)});
   }
   return out;
 }
@@ -102,6 +113,13 @@ def fill(page: Page, field: Field, value: str) -> bool:
             loc.set_input_files(
                 {"name": pdf.name, "mimeType": "application/pdf", "buffer": pdf.read_bytes()}
             )
+        elif field.kind == "yesno":  # click the button that matches the answer
+            buttons = loc.locator("xpath=..").locator("button")
+            texts = [t.strip() for t in buttons.all_inner_texts()]
+            pick = _best_option(texts, value)
+            if pick is None:
+                return False
+            buttons.nth(texts.index(pick)).click()
         elif field.kind == "checkbox":  # e.g. "I acknowledge the privacy notice"
             if value.lower() == "yes":
                 loc.check()
@@ -148,6 +166,7 @@ def _best_option(options: list[str], value: str) -> str | None:
     loose = len(want) > 3  # "No" must not match inside "I do not know"
     for test in (
         lambda o: o == want,
+        lambda o: o in ("yes", "no") and want.startswith((o + " ", o + ",")),  # "Yes, open to.."
         lambda o: o.startswith(want + " ") or o.startswith(want + ",") or o.startswith(want + "-"),
         lambda o: loose and want in o,
         lambda o: loose and o.startswith(want.split(",")[0] + ","),  # "Pune, India" -> "Pune, MH.."

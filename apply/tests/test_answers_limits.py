@@ -102,3 +102,11 @@ def test_limits(app, settings):
     settings.APPLY = {**settings.APPLY, "MAX_PER_COMPANY_30D": 2}
     blocked = blocked_reason(app)
     assert "already 2 applications to Acme" in blocked.reason and blocked.hand_over
+
+    settings.APPLY = {**settings.APPLY, "MAX_PER_COMPANY_30D": 3}
+    assert blocked_reason(app) is None
+    open_form = Job.objects.create(company=app.job.company, external_id="7", title="T", url="u")
+    Application.objects.create(
+        job=open_form, status=Application.Status.APPROVED, agent_state="open"
+    )
+    assert blocked_reason(app).hand_over  # a form already open for the company counts too

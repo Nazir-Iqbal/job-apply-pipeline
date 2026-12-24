@@ -41,7 +41,15 @@ def blocked_reason(app: Application) -> Blocked | None:
             f"hourly cap of {cfg['HOURLY_APPLY_CAP']} reached, resumes at {resumes:%H:%M}", False
         )
     per_company = settings.APPLY["MAX_PER_COMPANY_30D"]
-    if submitted_since(now - timedelta(days=30), job__company=app.job.company) >= per_company:
+    in_flight = (  # forms of this company already open in the browser helper
+        Application.objects.filter(
+            job__company=app.job.company, agent_state__in=("filling", "open")
+        )
+        .exclude(pk=app.pk)
+        .count()
+    )
+    sent = submitted_since(now - timedelta(days=30), job__company=app.job.company)
+    if sent + in_flight >= per_company:
         name = app.job.company.name
         return Blocked(f"already {per_company} applications to {name} in 30 days", True)
     return None
