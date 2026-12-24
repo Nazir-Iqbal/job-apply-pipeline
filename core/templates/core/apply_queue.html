@@ -35,7 +35,9 @@
     <div class="hint">
       <b>Open &amp; autofill</b> fills one form; you press Submit. <b>Apply to all automatically</b>
       fills and submits every job; any it can't finish (a CAPTCHA puzzle or an unanswered question)
-      moves to <b>Needs you</b> with its tab left open. Needs <code>bin/apply --mode serve</code> running.
+      moves to <b>Needs you</b>; if it needs you now (a CAPTCHA), its tab comes to the front.
+      The browser opens when you click and closes when everything is done. Needs
+      <code>bin/apply --mode serve</code> running in a terminal.
       <br><b>{{ sent_today }} / {{ cap }}</b> applied today.
     </div>
     <form method="post">

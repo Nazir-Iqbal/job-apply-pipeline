@@ -58,6 +58,9 @@ SUCCESS = re.compile(
     r"|your application (is|has been) (in|submitted|received)",
     re.I,
 )
+# The site refused the submission as spam (Ashby: "We couldn't submit your application ...
+# flagged as possible spam").
+FLAGGED = re.compile(r"flagged as (possible )?spam|couldn.t submit your application", re.I)
 TEXT_KINDS = {"text", "email", "tel", "url", "number", "textarea", "search"}
 
 
@@ -170,11 +173,20 @@ def unfilled_required(page: Page, filled: set[str]) -> list[str]:
     ]
 
 
-def submitted(page: Page) -> bool:
+def _body(page: Page) -> str:
     try:
-        return bool(SUCCESS.search(page.inner_text("body", timeout=2000)))
+        return page.inner_text("body", timeout=2000)
     except Exception:
-        return False
+        return ""
+
+
+def submitted(page: Page) -> bool:
+    body = _body(page)
+    return bool(SUCCESS.search(body)) and not FLAGGED.search(body)
+
+
+def flagged(page: Page) -> bool:
+    return bool(FLAGGED.search(_body(page)))
 
 
 def submit_button(page: Page):

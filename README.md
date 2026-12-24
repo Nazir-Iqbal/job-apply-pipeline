@@ -90,13 +90,15 @@ Start the browser helper once and leave it running:
 bin/apply --mode serve
 ```
 
-It opens a Chromium window with the Apply page in the first tab (log in once; the window keeps
-the session). Click **Open & autofill** on a job: its form opens filled in a new tab. Complete
+It waits in the background. Use the Apply page in your normal browser: the helper's browser opens
+when there's work and closes once everything is done. Click **Open & autofill** on a job: its form opens filled in a new tab. Complete
 the CAPTCHA and press Submit; when the confirmation page shows, the job is marked applied and
 leaves the list. **Mark applied** and **Skip** handle the rest by hand. Closing the window stops
 the helper.
 
-**Apply to all automatically** fills and submits every job in the list, within the daily, hourly
+**Apply to all automatically** fills and submits every job in the list (a tab that needs you, for
+a CAPTCHA or an unanswered question, comes to the front; once a platform flags a submission as
+spam, its remaining jobs are left for your everyday Chrome), within the daily, hourly
 and per-company limits (jobs over a limit wait, with a note). A job it can't finish, because a
 required question has no answer or a CAPTCHA puzzle blocks the submit, moves to **Needs you**
 with the reason and its tab left open; finish it there and it is marked applied the same way.

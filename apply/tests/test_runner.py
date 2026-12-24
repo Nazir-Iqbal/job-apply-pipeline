@@ -206,3 +206,40 @@ def test_serve_learns_answers_nazir_gives(setup):
     assert book.resolve(hard, "Acme", True).value == "Scaled our auth platform."
     assert book.resolve(hard, "Globex", True) is None
     assert book.earlier_answer(hard) == "Scaled our auth platform."  # given to the drafter
+
+
+SPAM_FORM = FORM.replace(
+    "Thank you for applying!",
+    "We could not submit your application. It was flagged as possible spam.",
+)
+
+
+def test_serve_auto_stops_on_a_platform_after_a_spam_flag(setup):
+    Answer.objects.filter(key="ref").update(answer="Not listed")
+    second = Application.objects.create(
+        job=Job.objects.create(company=setup.job.company, external_id="2", title="T", url="u"),
+        status=Application.Status.APPROVED,
+        resume_variant="ai_engineer",
+    )
+    for app in (setup, second):
+        app.set_agent(Application.Agent.AUTO)
+    flagged = set()
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context()
+        ctx.route(
+            "https://job-boards.greenhouse.io/**",
+            lambda r: r.fulfill(body=SPAM_FORM, content_type="text/html"),
+        )
+        tabs = {}
+        serve_once(ctx, tabs, AnswerBook(), FakeDrafter(), {"name": "x"}, flagged)
+        browser.close()
+        connections.close_all()
+    setup.refresh_from_db()
+    second.refresh_from_db()
+    assert flagged == {"Greenhouse"}
+    assert tabs == {}  # nothing left open: those are sent from the everyday Chrome
+    assert setup.status == second.status == Application.Status.NEEDS_HUMAN  # nothing sent
+    notes = sorted(a.agent_note for a in (setup, second))  # either may go first
+    assert notes[0].startswith("Greenhouse flagged this as possible spam")
+    assert notes[1].startswith("Not submitted: Greenhouse flagged an earlier")

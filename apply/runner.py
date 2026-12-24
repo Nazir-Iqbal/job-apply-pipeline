@@ -252,7 +252,7 @@ def run(applications, mode: str, headless: bool, drafter=None) -> list[tuple[App
 
 
 A = Application.Agent
-APPLY_PAGE = "http://localhost:8000/admin/apply/"
+APPLY_PAGE = "http://localhost:8000/admin/apply/"  # where Nazir clicks; the helper only reads
 
 
 def open_browser(p, headless: bool):
@@ -310,10 +310,14 @@ def _close(ctx, closed: list):
         pass
 
 
-def serve_once(ctx: BrowserContext, tabs: dict, book, drafter, profile) -> list[str]:
+def serve_once(
+    ctx: BrowserContext, tabs: dict, book, drafter, profile, flagged: set | None = None
+) -> list[str]:
     """One pass of the browser helper. Opens the forms requested on the Apply page: "Open &
     autofill" fills and leaves Submit to Nazir; "Apply to all automatically" also presses Submit.
-    Forms it can't finish stay open with the reason and move to "needs human". A tab showing the
+    Forms it can't finish stay open with the reason, move to "needs human" and come to the front.
+    Once a platform flags a submission as spam (in `flagged`, kept for the helper's session), the
+    batch stops pressing Submit on that platform's forms. A tab showing the
     confirmation page marks its application submitted. Returns lines to print."""
     lines = []
     requested = Application.objects.filter(
@@ -343,9 +347,21 @@ def serve_once(ctx: BrowserContext, tabs: dict, book, drafter, profile) -> list[
             lines.append(f"- {name}: could not fill ({str(exc)[:80]})")
             continue
         missing = "; ".join(filled.missing)
-        if auto and not missing:
+        platform = app.job.company.get_platform_display()
+        flagged = flagged if flagged is not None else set()
+        if auto and not missing and platform in flagged:
+            note = (
+                f"Not submitted: {platform} flagged an earlier submission as spam. Apply from "
+                "your everyday Chrome (job link), then Mark applied"
+            )
+        elif auto and not missing:
             forms.submit_button(page).click()
-            if wait_for(page, forms.submitted, settings.APPLY["SUCCESS_WAIT_SECONDS"]):
+            done = wait_for(
+                page,
+                lambda pg: forms.submitted(pg) or forms.flagged(pg),
+                settings.APPLY["SUCCESS_WAIT_SECONDS"],
+            )
+            if done and forms.submitted(page):
                 app.screenshot_path = screenshot(page, app, "submitted")
                 app.save(update_fields=["screenshot_path", "updated_at"])
                 app.move_to(S.SUBMITTED, note="Submitted automatically from the Apply page")
@@ -353,14 +369,29 @@ def serve_once(ctx: BrowserContext, tabs: dict, book, drafter, profile) -> list[
                 page.close()
                 lines.append(f"- {name}: submitted automatically")
                 continue
-            note = "Submit didn't go through (probably a CAPTCHA puzzle): finish it in its tab"
+            if forms.flagged(page):
+                flagged.add(platform)
+                note = (
+                    f"{platform} flagged this as possible spam. Apply from your everyday Chrome "
+                    f"(job link), then Mark applied. Other {platform} jobs won't be submitted "
+                    "automatically this session"
+                )
+            else:
+                note = "Needs you: solve the CAPTCHA (or fix the form) in its tab and press Submit"
         else:
             note = f"Still to answer: {missing}" if missing else ""
+        if auto and platform in flagged:  # to be sent from the everyday Chrome: nothing to do here
+            _hand_over(app, A.FAILED, note)
+            page.close()
+            lines.append(f"- {name}: {note}")
+            continue
         if auto:
             _hand_over(app, A.OPEN, note)
         else:
             app.set_agent(A.OPEN, note)
-            page.bring_to_front()
+        if not auto or "Needs you" in note or "Still to answer" in note:
+            page.bring_to_front()  # call Nazir to the form that needs him
+            print("\a", end="", flush=True)  # terminal bell
         tabs[app.pk] = Tab(page, filled.watch)
         lines.append(f"- {name}: {note or 'filled, finish it in the browser'}")
 
@@ -436,8 +467,35 @@ def _hand_over(app: Application, state: str, note: str):
     app.set_agent(state, note)
 
 
+def _has_work() -> bool:
+    """A form is waiting to be opened, and no limit is holding it back."""
+    pending = Application.objects.filter(
+        agent_state__in=(A.REQUESTED, A.AUTO), status__in=(S.APPROVED, S.NEEDS_HUMAN)
+    ).select_related("job__company")
+    for app in pending:
+        blocked = blocked_reason(app) if application_url(app.job) else None
+        if blocked is None or blocked.hand_over:
+            return True
+    return False
+
+
+def _quit(ctx, browser):
+    """Close the browser: Playwright's Chromium, or the Windows Chrome itself."""
+    try:
+        if browser is not None:
+            browser.new_browser_cdp_session().send("Browser.close")
+            browser.close()  # disconnect
+        else:
+            ctx.close()
+    except PlaywrightError:  # already closed
+        pass
+
+
 def serve(drafter=None):
-    """Keep one browser open with the Apply page in its first tab, and fill forms on request."""
+    """Wait for clicks on the Apply page. The browser opens when there is work (Open & autofill,
+    or Apply to all automatically) and closes once nothing is left: every form submitted,
+    skipped, or handed to Nazir and finished. Closing the window stops the batch. Runs until
+    Ctrl+C."""
     # States left behind by a helper that was stopped mid-way (queued requests are kept).
     Application.objects.filter(agent_state__in=(A.FILLING, A.OPEN)).update(
         agent_state=A.IDLE, agent_note=""
@@ -451,29 +509,42 @@ def serve(drafter=None):
         except LLMError:
             drafter = None
     tabs: dict[int, Tab] = {}
+    flagged: set[str] = set()  # platforms that flagged a submission as spam this session
+    session = None  # (ctx, browser, closed) while the browser is open
+    print(f"Browser helper running. Use the Apply page: {APPLY_PAGE}  (Ctrl+C to stop)")
     with sync_playwright() as p:
-        ctx, browser = open_browser(p, headless=False)
-        closed = []
-        (browser or ctx).on("disconnected" if browser else "close", lambda _: closed.append(True))
-        home = ctx.pages[0] if ctx.pages else ctx.new_page()
-        for attempt in range(45):  # the website container takes a few seconds after `up -d`
-            try:
-                home.goto(APPLY_PAGE)
-                break
-            except PlaywrightError:
-                if attempt == 0:
-                    print("Waiting for the website on localhost:8000 to start...")
-                time.sleep(2)
-        else:
-            print(f"The website didn't answer; open {APPLY_PAGE} once it's up.")
-        print(f"Browser helper running. Apply page: {APPLY_PAGE}  (Ctrl+C to stop)")
         try:
-            while not closed:
-                for line in serve_once(ctx, tabs, book, drafter, profile):
+            while True:
+                if session is None:
+                    if not _has_work():
+                        time.sleep(2)
+                        continue
+                    ctx, browser = open_browser(p, headless=False)
+                    closed = []
+                    owner = browser or ctx
+                    event = "disconnected" if browser else "close"
+                    owner.on(event, lambda _, flag=closed: flag.append(True))
+                    session = (ctx, browser, closed)
+                    print("Opening the browser.")
+                ctx, browser, closed = session
+                if closed:  # Nazir closed the window: stop this batch
+                    Application.objects.filter(
+                        agent_state__in=(A.REQUESTED, A.AUTO, A.FILLING, A.OPEN)
+                    ).update(agent_state=A.IDLE, agent_note="Stopped: the browser was closed")
+                    tabs.clear()
+                    session = None
+                    print("Browser closed: batch stopped. Waiting for the next click.")
+                    continue
+                for line in serve_once(ctx, tabs, book, drafter, profile, flagged):
                     print(line)
+                if not tabs and not _has_work():
+                    _quit(ctx, browser)
+                    session = None
+                    print("All done: browser closed. Waiting for the next click.")
+                    continue
                 # Waiting through Playwright keeps it noticing closed tabs and windows.
                 tab = next(iter(tabs.values()), None)
-                pump = home if not home.is_closed() else (tab.page if tab else None)
+                pump = tab.page if tab else (ctx.pages[0] if ctx.pages else None)
                 try:
                     pump.wait_for_timeout(1500) if pump else time.sleep(1.5)
                 except PlaywrightError:
@@ -482,5 +553,6 @@ def serve(drafter=None):
             pass
         finally:
             Application.objects.filter(pk__in=list(tabs)).update(agent_state=A.IDLE)
-            _close(browser or ctx, closed)
+            if session:
+                _quit(session[0], session[1])
     print("Browser helper stopped.")
