@@ -38,9 +38,10 @@
       moves to <b>Needs you</b> with its tab left open. Needs <code>bin/apply --mode serve</code> running.
       <br><b>{{ sent_today }} / {{ cap }}</b> applied today.
     </div>
-    <form method="post" onsubmit="return confirm('Fill and submit {{ automatable }} application(s) automatically?')">
+    <form method="post">
       {% csrf_token %}
-      <button class="primary big" name="action" value="auto_all" {% if not automatable %}disabled{% endif %}>
+      <button class="primary big" name="action" value="auto_all" data-confirm="Click again to submit {{ automatable }}"
+        {% if not automatable %}disabled{% endif %}>
         Apply to all automatically ({{ automatable }})</button>
     </form>
   </div>
@@ -72,9 +73,8 @@
           {% endif %}
           <form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ app.pk }}">
             <button class="plain" name="action" value="applied">Mark applied</button></form>
-          <form method="post" onsubmit="return confirm('Skip this job? It leaves the list for good.')">
-            {% csrf_token %}<input type="hidden" name="id" value="{{ app.pk }}">
-            <button class="plain" name="action" value="skip">Skip</button></form>
+          <form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ app.pk }}">
+            <button class="plain" name="action" value="skip" data-confirm="Click again to skip">Skip</button></form>
         </td>
       </tr>
     {% empty %}
@@ -85,6 +85,19 @@
   {% endif %}{% endfor %}
 </div>
 <script>
+  // Buttons with data-confirm need a second click within 4 seconds. (The helper's browser
+  // cancels confirm() popups on its own, so the confirmation lives on the page.)
+  for (const btn of document.querySelectorAll("button[data-confirm]")) {
+    btn.addEventListener("click", (event) => {
+      if (btn.dataset.armed) return;  // second click: submit
+      event.preventDefault();
+      btn.dataset.armed = "1";
+      const label = btn.textContent;
+      btn.textContent = btn.dataset.confirm;
+      setTimeout(() => { delete btn.dataset.armed; btn.textContent = label; }, 4000);
+    });
+  }
+
   // Refresh the browser states every 3 seconds; reload when a job joins, leaves or changes section.
   const BUSY = ["requested", "auto", "filling", "open"];
   function paint() {
