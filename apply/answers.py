@@ -1,14 +1,14 @@
 """Decide what to type into one form field, from its label.
 
 Order: a few rules that depend on the job (am I based in that city, have I worked there),
-then the answer bank in its saved order. A question the bank knows but has no answer for
-returns an empty value, which hands the form to Nazir.
+then the answer bank in its saved order, then answers Nazir gave on earlier forms. A question
+the bank knows but has no answer for returns an empty value, which hands the form to Nazir.
 """
 
 import re
 from dataclasses import dataclass
 
-from matching.models import Answer
+from matching.models import Answer, LearnedAnswer
 
 
 @dataclass
@@ -36,8 +36,11 @@ _AUTHORIZED = re.compile(
 
 
 class AnswerBook:
-    def __init__(self, answers=None, home="pune, india"):
+    def __init__(self, answers=None, home="pune, india", learned=None):
         rows = list(answers if answers is not None else Answer.objects.all())
+        if learned is None:
+            learned = [] if answers is not None else LearnedAnswer.objects.all()
+        self.learned = {a.question: a for a in learned}
         self.entries = [
             (a.key, [re.compile(p, re.I) for p in a.patterns], a.answer)
             for a in rows
@@ -73,11 +76,28 @@ class AnswerBook:
             return Resolved("Yes" if worked else "No", "rule:worked_here")
         for key, patterns, answer in self.entries:
             if any(p.search(text) for p in patterns):
-                return Resolved(answer, f"bank:{key}")
+                # An empty bank answer means "ask Nazir" (never drafted): use what he answered
+                # before, if anything.
+                return (not answer and self._learned(text, company)) or Resolved(
+                    answer, f"bank:{key}"
+                )
+        return self._learned(text, company)
+
+    def _learned(self, text: str, company: str) -> Resolved | None:
+        known = self.learned.get(text)
+        if known and (not known.open_question or known.company.lower() == company.lower()):
+            return Resolved(known.answer, "learned")
         return None
+
+    def earlier_answer(self, label: str) -> str:
+        """Nazir's answer to the same free-text question at another company, if any."""
+        known = self.learned.get(normalize(label))
+        return known.answer if known else ""
 
 
 def looks_like_open_question(label: str) -> bool:
     """A free-text question worth drafting ("Why do you want to join us?"), not a short fact."""
     text = normalize(label)
+    if text.startswith("if "):  # a follow-up box ("If other, please specify") has no question
+        return False
     return len(text) > 25 or text.startswith(("why", "what", "how", "describe", "tell us"))

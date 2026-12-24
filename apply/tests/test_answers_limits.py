@@ -61,6 +61,7 @@ def test_min_years_rule():
 def test_open_question():
     assert looks_like_open_question("Why do you want to join us?")
     assert not looks_like_open_question("LinkedIn")
+    assert not looks_like_open_question("If other, please specify below")
 
 
 @pytest.fixture

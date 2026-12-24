@@ -37,8 +37,14 @@ FIELDS_JS = r"""
     const label = (labelFor(el) || '').replace(/\s+/g, ' ').trim();
     const required = el.required || el.getAttribute('aria-required') === 'true'
       || /\*\s*$/.test(label);
+    // What a person sees: the chosen option for dropdowns, the text for everything else.
+    const box = el.closest('[class*=control], [class*=container]');
+    const picked = box && box.querySelector('[class*=singleValue], [class*=single-value]');
+    const shown = kind === 'select' ? (el.value ? el.selectedOptions[0].text : '')
+      : kind === 'combobox' ? (picked ? picked.innerText : el.value)
+      : el.value;
     out.push({key, kind, label: label.slice(0, 300), required, name: el.name || '', id: el.id || '',
-              empty: !el.value});
+              empty: !el.value, value: (shown || '').trim().slice(0, 4000)});
   }
   return out;
 }
@@ -63,6 +69,7 @@ class Field:
     name: str
     id: str
     empty: bool
+    value: str = ""
 
     @property
     def is_resume(self) -> bool:

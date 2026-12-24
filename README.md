@@ -76,8 +76,12 @@ answer and a screenshot on the application:
 - resume: the PDF version chosen when the job was scored
 - answers: two rules (am I based in that city, have I worked there before), then the answer bank
   from `answers.json` in its order; a bank entry with an empty answer is left for you
-- open questions ("Why do you want to join us?"): drafted by the LLM from the profile only
-  (`LLM_DRAFT_MODEL`); if the profile doesn't answer it, it is left for you
+- open questions ("Why do you want to join us?"), required or optional: drafted by the LLM from
+  the profile only (`LLM_DRAFT_MODEL`); if the profile doesn't answer it, it is left for you
+- answers you gave before: while a form is open in the browser helper, whatever you type into a
+  field the pipeline left empty, or a draft you edit, is saved when the application goes through
+  (admin: **Learned answers**). Short answers are reused everywhere; free-text answers are reused
+  as written at the same company and given to the LLM as a starting point elsewhere
 
 **Apply page** (http://localhost:8000/admin/apply/): every approved job, best score first.
 Start the browser helper once and leave it running:

@@ -9,7 +9,7 @@ from apply.answers import AnswerBook
 from apply.runner import process, serve_once
 from core.models import Application, Company, Job
 from llm.base import DraftResult
-from matching.models import Answer, ResumeVariant
+from matching.models import Answer, LearnedAnswer, ResumeVariant
 
 FORM = """
 <html><body>
@@ -23,6 +23,7 @@ FORM = """
   </select>
   <label for="q2">Why do you want to work at Acme?*</label><textarea id="q2" required></textarea>
   <label for="q3">Name of a referee*</label><input id="q3" required>
+  <label for="q4">Tell us about a hard problem you solved</label><textarea id="q4"></textarea>
   <label for="resume">Resume/CV*</label><input id="resume" type="file">
   <button type="submit">Submit application</button>
 </form></body></html>
@@ -83,7 +84,10 @@ def test_dry_run_fills_and_leaves_status(setup):
     assert answers["Are you currently based in Bangalore?*"]["value"] == "No"
     assert answers["Resume/CV*"]["value"] == "resume.pdf"
     assert answers["Why do you want to work at Acme?*"]["source"] == "draft"
-    assert drafter.questions == ["Why do you want to work at Acme?*"]
+    assert drafter.questions == [  # optional free-text questions are drafted too
+        "Why do you want to work at Acme?*",
+        "Tell us about a hard problem you solved",
+    ]
     assert setup.screenshot_path
 
 
@@ -128,7 +132,9 @@ def test_serve_fills_requested_form_and_sees_submit(setup):
         assert setup.agent_state == "open" and setup.pk in tabs
         assert "filled" in lines[0]
 
-        tabs[setup.pk].get_by_role("button", name="Submit application").click()  # Nazir submits
+        tabs[setup.pk].page.get_by_role(
+            "button", name="Submit application"
+        ).click()  # Nazir submits
         lines = serve_once(ctx, tabs, AnswerBook(), FakeDrafter(), {"name": "x"})
         browser.close()
         connections.close_all()
@@ -166,3 +172,37 @@ def test_serve_auto_hands_over_unanswered_form(setup):
     assert setup.status == Application.Status.NEEDS_HUMAN
     assert setup.agent_state == "open" and "referee" in setup.agent_note.lower()
     assert setup.pk in tabs  # left open for Nazir to finish
+
+
+def test_serve_learns_answers_nazir_gives(setup):
+    setup.set_agent(Application.Agent.REQUESTED)
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context()
+        ctx.route(
+            "https://job-boards.greenhouse.io/**",
+            lambda r: r.fulfill(body=FORM, content_type="text/html"),
+        )
+        tabs, book = {}, AnswerBook()
+        serve_once(ctx, tabs, book, FakeDrafter(), {"name": "x"})
+        page = tabs[setup.pk].page
+        page.fill("#q3", "Jane Doe")  # the question the pipeline couldn't answer
+        page.fill("#q4", "Scaled our auth platform.")  # Nazir rewrites a draft
+        serve_once(ctx, tabs, book, FakeDrafter(), {"name": "x"})  # notes what he typed
+        page.get_by_role("button", name="Submit application").click()
+        lines = serve_once(ctx, tabs, book, FakeDrafter(), {"name": "x"})
+        browser.close()
+        connections.close_all()
+
+    assert "learned 3 answer(s)" in lines[0]  # his two answers and the draft he kept
+    referee = LearnedAnswer.objects.get(question="name of a referee")
+    assert (referee.answer, referee.open_question, referee.company) == ("Jane Doe", False, "Acme")
+    setup.refresh_from_db()
+    assert setup.answers["Name of a referee*"] == {"value": "Jane Doe", "source": "you"}
+
+    book = AnswerBook()  # next time: short answers reused anywhere, free text only at Acme
+    assert book.resolve("Name of a referee *", "Globex", True).value == "Jane Doe"
+    hard = "Tell us about a hard problem you solved"
+    assert book.resolve(hard, "Acme", True).value == "Scaled our auth platform."
+    assert book.resolve(hard, "Globex", True) is None
+    assert book.earlier_answer(hard) == "Scaled our auth platform."  # given to the drafter

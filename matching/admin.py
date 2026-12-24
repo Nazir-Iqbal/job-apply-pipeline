@@ -2,7 +2,7 @@ from django.contrib import admin, messages
 from django.utils.html import format_html, format_html_join
 
 from . import review
-from .models import Answer, CandidateProfile, JobScore, ResumeVariant, ReviewItem
+from .models import Answer, CandidateProfile, JobScore, LearnedAnswer, ResumeVariant, ReviewItem
 from .scoring import review_queryset
 
 
@@ -108,6 +108,13 @@ class ResumeVariantAdmin(admin.ModelAdmin):
 class AnswerAdmin(admin.ModelAdmin):
     list_display = ["label", "answer", "key"]
     search_fields = ["label", "answer"]
+
+
+@admin.register(LearnedAnswer)
+class LearnedAnswerAdmin(admin.ModelAdmin):
+    list_display = ["label", "answer", "company", "open_question", "updated_at"]
+    list_filter = ["open_question"]
+    search_fields = ["label", "answer", "company"]
 
 
 @admin.register(CandidateProfile)

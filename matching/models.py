@@ -63,6 +63,28 @@ class Answer(models.Model):
         return self.label
 
 
+class LearnedAnswer(models.Model):
+    """Answers Nazir gave on forms himself (typed, or a draft he kept), saved when the application
+    went through, so the same question is answered next time."""
+
+    question = models.CharField(max_length=300, unique=True, help_text="Normalized label.")
+    label = models.CharField(max_length=300)
+    answer = models.TextField()
+    company = models.CharField(max_length=200, blank=True, help_text="Where it was answered.")
+    open_question = models.BooleanField(
+        default=False,
+        help_text="Free text: reused as written only for the same company; elsewhere the "
+        "LLM drafts a new answer from it.",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+
+    def __str__(self):
+        return self.label
+
+
 class JobScore(models.Model):
     """Why a job was kept or dropped: rule filter, embedding similarity, then LLM score."""
 

@@ -19,11 +19,11 @@ from playwright.sync_api import Error as PlaywrightError
 from core.models import Application
 from llm import LLMError
 from llm.base import JobInput
-from matching.models import CandidateProfile, ResumeVariant
+from matching.models import CandidateProfile, LearnedAnswer, ResumeVariant
 from matching.scoring import _INDIA
 
 from . import forms
-from .answers import AnswerBook, looks_like_open_question
+from .answers import AnswerBook, looks_like_open_question, normalize
 from .limits import blocked_reason
 from .platforms import application_url
 
@@ -40,6 +40,7 @@ class Filled:
     answers: dict = field(default_factory=dict)  # label -> {"value", "source"}
     missing: list = field(default_factory=list)  # required labels left for Nazir
     screenshot: str = ""
+    watch: dict = field(default_factory=dict)  # key -> label: fields Nazir answers or may edit
 
 
 def resume_path(app: Application) -> Path | None:
@@ -72,15 +73,22 @@ def fill_form(page: Page, app: Application, book: AnswerBook, drafter, profile: 
             not value
             and resolved is None
             and drafter is not None
-            and f.required
+            and (f.required or f.kind == "textarea")  # optional free-text questions too
             and f.kind in ("textarea", "text")
             and looks_like_open_question(f.label)
         ):
-            value, source = _draft(drafter, f.label, job, profile)
-        if value and forms.fill(page, f, value):
+            earlier = book.earlier_answer(f.label)  # his answer at another company, if any
+            context = (
+                {**profile, "earlier_answer_to_this_question": earlier} if earlier else profile
+            )
+            value, source = _draft(drafter, f.label, job, context)
+        filled = bool(value) and forms.fill(page, f, value)
+        if filled:
             filled_keys.add(f.key)
             result.answers[f.label or f.key] = {"value": value, "source": source}
             typed[f.key] = value
+        if f.label and f.kind != "checkbox" and (not filled or source == "draft"):
+            result.watch[f.key] = f.label
     for f in forms.read_fields(page):  # a later field (e.g. resume autofill) can clear earlier ones
         if f.key in typed and f.kind in forms.TEXT_KINDS and f.empty:
             forms.fill(page, f, typed[f.key])
@@ -311,23 +319,72 @@ def serve_once(ctx: BrowserContext, tabs: dict, book, drafter, profile) -> list[
         else:
             app.set_agent(A.OPEN, note)
             page.bring_to_front()
-        tabs[app.pk] = page
+        tabs[app.pk] = Tab(page, filled.watch)
         lines.append(f"- {name}: {note or 'filled, finish it in the browser'}")
 
-    for pk, page in list(tabs.items()):
+    for pk, tab in list(tabs.items()):
         app = Application.objects.select_related("job__company").get(pk=pk)
+        name = f"{app.job.company.name} | {app.job.title}"
         if app.status not in (S.APPROVED, S.NEEDS_HUMAN):  # marked applied or skipped on the page
             del tabs[pk]
+            if app.status == S.SUBMITTED:
+                _learn(app, tab, book)
             app.set_agent(A.IDLE)
-        elif page.is_closed():
+        elif tab.page.is_closed():
             del tabs[pk]
             app.set_agent(A.IDLE, "Tab closed before a confirmation was seen")
-        elif forms.submitted(page):
+        elif forms.submitted(tab.page):
             del tabs[pk]
+            learned = _learn(app, tab, book)
             app.move_to(S.SUBMITTED, note="Submitted by Nazir from the Apply page")
             app.set_agent(A.IDLE)
-            lines.append(f"- {app.job.company.name} | {app.job.title}: submitted")
+            lines.append(
+                f"- {name}: submitted" + (f", learned {learned} answer(s)" if learned else "")
+            )
+        else:
+            _note_values(tab)
     return lines
+
+
+@dataclass
+class Tab:
+    """A form open in the helper, and what Nazir has put in the fields the pipeline left to him
+    (or drafted), so those answers can be learned once the application goes through."""
+
+    page: Page
+    watch: dict  # key -> label
+    seen: dict = field(default_factory=dict)  # key -> latest value in that field
+
+
+def _note_values(tab: Tab):
+    try:
+        for f in forms.read_fields(tab.page):
+            if f.key in tab.watch and f.value:
+                tab.seen[f.key] = f.value
+    except PlaywrightError:  # the tab is navigating or closing
+        pass
+
+
+def _learn(app: Application, tab: Tab, book: AnswerBook) -> int:
+    """Save Nazir's answers from a submitted form so the same questions are answered next time."""
+    company = app.job.company.name
+    answers = dict(app.answers)
+    for key, value in tab.seen.items():
+        label = tab.watch[key]
+        known, _ = LearnedAnswer.objects.update_or_create(
+            question=normalize(label)[:300],
+            defaults={
+                "label": label[:300],
+                "answer": value,
+                "company": company,
+                "open_question": looks_like_open_question(label),
+            },
+        )
+        book.learned[known.question] = known
+        answers[label] = {"value": value, "source": "you"}
+    app.answers = answers
+    app.save(update_fields=["answers", "updated_at"])
+    return len(tab.seen)
 
 
 def _hand_over(app: Application, state: str, note: str):
@@ -351,7 +408,7 @@ def serve(drafter=None):
             drafter = get_client("draft")
         except LLMError:
             drafter = None
-    tabs: dict[int, Page] = {}
+    tabs: dict[int, Tab] = {}
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
             str(settings.APPLY["BROWSER_PROFILE_DIR"]),
@@ -378,7 +435,8 @@ def serve(drafter=None):
                 for line in serve_once(ctx, tabs, book, drafter, profile):
                     print(line)
                 # Waiting through Playwright keeps it noticing closed tabs and windows.
-                pump = home if not home.is_closed() else next(iter(tabs.values()), None)
+                tab = next(iter(tabs.values()), None)
+                pump = home if not home.is_closed() else (tab.page if tab else None)
                 try:
                     pump.wait_for_timeout(1500) if pump else time.sleep(1.5)
                 except PlaywrightError:
