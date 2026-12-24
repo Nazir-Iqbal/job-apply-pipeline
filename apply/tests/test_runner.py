@@ -243,3 +243,49 @@ def test_serve_auto_stops_on_a_platform_after_a_spam_flag(setup):
     notes = sorted(a.agent_note for a in (setup, second))  # either may go first
     assert notes[0].startswith("Greenhouse flagged this as possible spam")
     assert notes[1].startswith("Not submitted: Greenhouse flagged an earlier")
+
+
+CODE_FORM = (
+    FORM.replace(
+        """<form id="f" onsubmit="event.preventDefault();
+  document.body.innerHTML = '<h1>Thank you for applying!</h1>';">""",
+        """<form id="f" onsubmit="event.preventDefault(); step(this);">""",
+    )
+    + """
+<script>
+  function step(form) {  // like Greenhouse: the first Submit asks for the emailed code
+    const box = document.getElementById("security-code");
+    if (!box) {
+      form.insertAdjacentHTML("afterbegin",
+        '<label for="security-code">Security code</label><input id="security-code">');
+    } else if (box.value === "46650814") {
+      document.body.innerHTML = "<h1>Thank you for applying!</h1>";
+    }
+  }
+</script>
+"""
+)
+
+
+def test_serve_auto_enters_the_emailed_code(setup, monkeypatch):
+    Answer.objects.filter(key="ref").update(answer="Not listed")
+    asked = []
+    monkeypatch.setattr(
+        "apply.email_codes.fetch_code",
+        lambda company, since, wait_seconds: asked.append(company) or "46650814",
+    )
+    setup.set_agent(Application.Agent.AUTO)
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context()
+        ctx.route(
+            "https://job-boards.greenhouse.io/**",
+            lambda r: r.fulfill(body=CODE_FORM, content_type="text/html"),
+        )
+        lines = serve_once(ctx, {}, AnswerBook(), FakeDrafter(), {"name": "x"})
+        browser.close()
+        connections.close_all()
+    setup.refresh_from_db()
+    assert asked == ["Acme"]
+    assert setup.status == Application.Status.SUBMITTED
+    assert any("entered the security code" in line for line in lines)

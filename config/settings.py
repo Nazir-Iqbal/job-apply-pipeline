@@ -137,11 +137,16 @@ PIPELINE = {
     "APPLY_KILL_SWITCH": env("APPLY_KILL_SWITCH"),
 }
 
+# The applications inbox, read (IMAP, app password) for the security codes sites email after Submit
+GMAIL_ADDRESS = env("GMAIL_ADDRESS", default="")
+GMAIL_APP_PASSWORD = env("GMAIL_APP_PASSWORD", default="")
+
 # Phase 4: filling and submitting application forms (runs on the laptop, not in Docker)
 APPLY = {
     "AUTO_SUBMIT": env.bool("APPLY_AUTO_SUBMIT", default=False),  # auto mode is opt-in
     "REVIEW_TIMEOUT_SECONDS": 900,  # how long review mode waits for you to press Submit
     "SUCCESS_WAIT_SECONDS": 45,
+    "CODE_WAIT_SECONDS": 90,  # how long to wait for the security-code email
     "AUTO_GAP_SECONDS": 60,  # pause between auto submissions
     "MAX_PER_COMPANY_30D": 2,
     "BROWSER_PROFILE_DIR": BASE_DIR / "browser_profile",

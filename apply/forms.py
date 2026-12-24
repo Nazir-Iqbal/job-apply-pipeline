@@ -208,5 +208,43 @@ def flagged(page: Page) -> bool:
     return bool(FLAGGED.search(_body(page)))
 
 
+# The box a site shows after Submit for the code it emailed ("security code", "verification code").
+CODE_JS = r"""
+() => [...document.querySelectorAll('input')].filter(el => {
+  if (el.type === 'hidden' || el.disabled || el.offsetParent === null) return false;
+  const label = el.labels && el.labels[0] ? el.labels[0].innerText : '';
+  const hint = [el.id, el.name, el.getAttribute('aria-label'), el.placeholder,
+                el.autocomplete, label].join(' ');
+  return /security|verification|one[- ]?time|\botp\b/i.test(hint);
+}).map(el => ({key: el.id ? '#' + CSS.escape(el.id) : `[name="${el.name}"]`,
+               one: el.maxLength === 1, html: el.outerHTML.slice(0, 300)}))
+"""
+
+
+def code_boxes(page: Page) -> list[dict]:
+    """The inputs asking for an emailed code, if the page shows them."""
+    try:
+        return [b for b in page.evaluate(CODE_JS) if b["key"] not in ("#", '[name=""]')]
+    except Exception:
+        return []
+
+
+def enter_code(page: Page, code: str) -> bool:
+    """Type the code (one box, or one character per box) and press Submit again."""
+    boxes = code_boxes(page)
+    if not boxes:
+        return False
+    try:
+        if len(boxes) > 1 and all(b["one"] for b in boxes):
+            for box, char in zip(boxes, code, strict=False):
+                page.locator(box["key"]).first.fill(char)
+        else:
+            page.locator(boxes[0]["key"]).first.fill(code)
+        submit_button(page).click()
+    except Exception:
+        return False
+    return True
+
+
 def submit_button(page: Page):
     return page.get_by_role("button", name=re.compile(r"submit", re.I)).last

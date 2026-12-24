@@ -23,7 +23,7 @@ from llm.base import JobInput
 from matching.models import CandidateProfile, LearnedAnswer, ResumeVariant
 from matching.scoring import _INDIA
 
-from . import forms
+from . import email_codes, forms
 from .answers import AnswerBook, looks_like_open_question, normalize
 from .limits import blocked_reason
 from .platforms import application_url
@@ -355,12 +355,21 @@ def serve_once(
                 "your everyday Chrome (job link), then Mark applied"
             )
         elif auto and not missing:
+            clicked_at = timezone.now()
             forms.submit_button(page).click()
             done = wait_for(
                 page,
-                lambda pg: forms.submitted(pg) or forms.flagged(pg),
+                lambda pg: forms.submitted(pg) or forms.flagged(pg) or bool(forms.code_boxes(pg)),
                 settings.APPLY["SUCCESS_WAIT_SECONDS"],
             )
+            if done and not forms.submitted(page) and forms.code_boxes(page):
+                if _enter_emailed_code(app, page, clicked_at):
+                    lines.append(f"- {name}: entered the security code from the email")
+                    done = wait_for(
+                        page,
+                        lambda pg: forms.submitted(pg) or forms.flagged(pg),
+                        settings.APPLY["SUCCESS_WAIT_SECONDS"],
+                    )
             if done and forms.submitted(page):
                 app.screenshot_path = screenshot(page, app, "submitted")
                 app.save(update_fields=["screenshot_path", "updated_at"])
@@ -375,6 +384,11 @@ def serve_once(
                     f"{platform} flagged this as possible spam. Apply from your everyday Chrome "
                     f"(job link), then Mark applied. Other {platform} jobs won't be submitted "
                     "automatically this session"
+                )
+            elif forms.code_boxes(page):
+                note = (
+                    "Needs you: enter the security code from your email (the pipeline couldn't "
+                    "read it) and press Submit"
                 )
             else:
                 note = "Needs you: solve the CAPTCHA (or fix the form) in its tab and press Submit"
@@ -415,8 +429,25 @@ def serve_once(
                 f"- {name}: submitted" + (f", learned {learned} answer(s)" if learned else "")
             )
         else:
+            if not tab.code_tried and forms.code_boxes(tab.page):  # Nazir pressed Submit
+                tab.code_tried = True
+                if _enter_emailed_code(app, tab.page, tab.opened):
+                    lines.append(f"- {name}: entered the security code from the email")
+                else:
+                    app.set_agent(A.OPEN, "Needs you: enter the security code from your email")
+                    tab.page.bring_to_front()
+                    print("\a", end="", flush=True)
             _note_values(tab)
     return lines
+
+
+def _enter_emailed_code(app: Application, page: Page, since) -> bool:
+    """Read the code the site just emailed and type it in. The first time a code box shows up
+    its markup is logged and screenshotted, to check the detection on real forms."""
+    log.info("code boxes on %s: %s", app.job.company.name, forms.code_boxes(page))
+    screenshot(page, app, "code")
+    code = email_codes.fetch_code(app.job.company.name, since, settings.APPLY["CODE_WAIT_SECONDS"])
+    return bool(code) and forms.enter_code(page, code)
 
 
 @dataclass
@@ -427,6 +458,8 @@ class Tab:
     page: Page
     watch: dict  # key -> label
     seen: dict = field(default_factory=dict)  # key -> latest value in that field
+    opened: object = field(default_factory=timezone.now)  # codes emailed after this are his
+    code_tried: bool = False
 
 
 def _note_values(tab: Tab):

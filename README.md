@@ -104,6 +104,12 @@ required question has no answer or a CAPTCHA puzzle blocks the submit, moves to 
 with the reason and its tab left open; finish it there and it is marked applied the same way.
 CAPTCHAs are never solved by the pipeline.
 
+**Emailed security codes.** Greenhouse (and some other sites) email a code after Submit and ask
+for it on the form. With `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` (a Gmail app password) in `.env`,
+the helper reads the newest code for that company from the inbox (read-only, IMAP), types it in
+and submits again, in automatic runs and on forms you submit yourself. Without them, or if no
+email arrives within 90 seconds, the tab comes to the front for you to enter it.
+
 Every admin page has links to the Dashboard, Apply page, Review queue, Applications and the
 applications that still need you. The Applications list shows each one's browser state and
 latest note.
