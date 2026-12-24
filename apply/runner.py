@@ -103,7 +103,7 @@ def fill_form(page: Page, app: Application, book: AnswerBook, drafter, profile: 
             typed[f.key] = value
             sources[f.key] = source
     for f in forms.read_fields(page):  # a later field (e.g. resume autofill) can clear earlier ones
-        if f.key in typed and f.kind in forms.TEXT_KINDS and f.empty:
+        if f.key in typed and f.empty:
             forms.fill(page, f, typed[f.key])
     result.watch = {
         f.key: Watched(f.label, f.kind, f.value, sources.get(f.key, ""))

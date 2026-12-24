@@ -163,3 +163,46 @@ def test_learned_answer_beats_the_bank_and_hear_about_is_shared():
     assert b.resolve("Notice period", "Globex", True).value == "45 days"
     assert b.resolve("How did you hear about Globex?", "Globex", True).value == "Event"
     assert b.resolve("Do you use Globex?", "Globex", True) is None
+
+
+def test_yes_does_not_claim_to_live_there():
+    from apply.forms import _best_option
+
+    options = [
+        "Yes, I am based in one of our office locations.",
+        "While I am not currently based there, I am open to relocation.",
+        "No, I am not able to work from an office.",
+    ]
+    assert _best_option(options, "Yes") is None  # left for Nazir
+    assert _best_option(options, options[0]) == options[0]  # unless he chose it before
+    assert _best_option(["Yes, I'm able to meet the hybrid schedule.", "No"], "Yes")
+
+
+def test_survey_consent_is_shared_between_companies():
+    ask = "I consent to {} storing my responses to the demographic data surveys."
+    row = LearnedAnswer(question=question_key(ask.format("Acme"), "Acme"), answer="Yes")
+    b = AnswerBook(book_rows(), learned=[row])
+    assert b.resolve(ask.format("Globex"), "Globex", True).value == "Yes"
+
+
+def test_years_pick_the_right_dropdown_choice():
+    from apply.forms import _best_option
+
+    plus = ["Fresher", "0-1 Years", "1+ Years", "2+ Years", "3+ Years", "12+ Years"]
+    assert _best_option(plus, "2") == "2+ Years"
+    assert _best_option(["0-1 years", "1-3 years", "3-5 years", "5+ years"], "2") == "1-3 years"
+    assert _best_option(["Less than 2 years", "1+ years", "5+ years"], "2") == "1+ years"
+    assert _best_option(["5-7 years", "8+ years"], "2") is None
+
+
+def test_college_page_is_not_the_company_careers_page():
+    from apply.forms import _best_option
+
+    options = ["College Careers Page / Event", "Acme Careers Page"]
+    assert _best_option(options, "Company careers page") == "Acme Careers Page"
+
+
+def test_only_the_number_when_the_question_gives_the_unit():
+    b = AnswerBook([Answer(key="notice", answer="30 days", patterns=["notice period"], position=0)])
+    assert b.resolve("Notice Period (In Days)*", "Acme", True).value == "30"
+    assert b.resolve("Notice period", "Acme", True).value == "30 days"

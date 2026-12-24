@@ -5,8 +5,8 @@ import pytest
 from django.db import connections
 from playwright.sync_api import sync_playwright
 
-from apply.answers import AnswerBook
-from apply.runner import process, serve_once
+from apply.answers import AnswerBook, question_key
+from apply.runner import fill_form, process, serve_once
 from core.models import Application, Company, Job
 from llm.base import DraftResult
 from matching.models import Answer, LearnedAnswer, ResumeVariant
@@ -365,5 +365,36 @@ def test_radio_and_checkbox_answers_are_filled_and_learned(setup):
         assert page.input_value("#n") == "45 days"
         second.refresh_from_db()
         assert second.agent_note == ""  # nothing left to answer
+        browser.close()
+        connections.close_all()
+
+
+STUBBORN = """
+<html><body><form>
+  <label for="c">I consent to the demographic data surveys *</label>
+  <input type="checkbox" id="c" required>
+  <label for="n">Notice period</label><input id="n">
+  <button type="submit">Submit application</button></form>
+<script>
+  // Like a form that redraws itself: the first tick is undone, and typing clears the box again.
+  const c = document.getElementById("c"); let first = true;
+  c.addEventListener("change", () => { if (first) { first = false; c.checked = false; } });
+  document.getElementById("n").addEventListener("input", () => { c.checked = false; });
+</script></body></html>
+"""
+
+
+def test_a_box_that_gets_unticked_is_ticked_again(setup):
+    label = "I consent to the demographic data surveys *"
+    LearnedAnswer.objects.create(
+        question=question_key(label, "Acme"), label=label, answer="Yes", company="Acme"
+    )
+    Answer.objects.create(key="notice", label="N", answer="30 days", patterns=["notice period"])
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.set_content(STUBBORN)
+        result = fill_form(page, setup, AnswerBook(), None, {})
+        assert page.is_checked("#c") and result.missing == []
         browser.close()
         connections.close_all()

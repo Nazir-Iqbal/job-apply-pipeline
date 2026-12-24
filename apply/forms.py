@@ -1,11 +1,14 @@
 """Read and fill application forms in a Playwright page. Platform-neutral: fields are found by
 their visible labels, so Greenhouse, Ashby and Lever forms go through the same code."""
 
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from playwright.sync_api import Page
+
+log = logging.getLogger(__name__)
 
 # Collects every fillable field with the text a person would read as its label.
 FIELDS_JS = r"""
@@ -212,7 +215,7 @@ def fill(page: Page, field: Field, value: str) -> bool:
         elif field.kind == "checkbox":  # e.g. "I acknowledge the privacy notice"
             if value.lower() != "yes":
                 return False
-            loc.check()
+            _tick(page, {"label": field.label, "id": field.id, "key": field.key})
         elif field.kind == "select":
             options = loc.locator("option").all_inner_texts()
             match = _best_option(options, value)
@@ -242,23 +245,31 @@ def fill(page: Page, field: Field, value: str) -> bool:
             options.filter(has_text=re.compile(rf"^\s*{re.escape(pick)}\s*$")).first.click()
         else:
             return False
-    except Exception:
+    except Exception as exc:
+        log.warning("could not fill %r: %s", field.label[:80], str(exc)[:200])
         return False
     return True
 
 
 def _tick(page: Page, option: dict):
-    """Select a radio button or checkbox."""
+    """Select a radio button or checkbox, and make sure it stays selected."""
     box = page.locator(option["key"]).first
-    if box.is_checked():
-        return
-    try:
-        box.check(force=True, timeout=1500)
-    except Exception:  # hidden behind a styled label: click its corner, away from any link in it
-        page.locator(f'label[for="{option["id"]}"]').first.click(position={"x": 3, "y": 3})
-    page.wait_for_timeout(100)
+    label = page.locator(f'label[for="{option["id"]}"]').first
+    for attempt in (
+        lambda: box.check(force=True, timeout=1500),
+        # Hidden behind a styled label: click its corner, away from any link in it.
+        lambda: label.click(position={"x": 3, "y": 3}, timeout=1500),
+        lambda: box.evaluate("el => el.click()"),
+    ):
+        if box.is_checked():
+            return
+        try:
+            attempt()
+        except Exception as exc:
+            log.info("ticking %r: %s", option["label"][:60], str(exc)[:150])
+        page.wait_for_timeout(150)
     if not box.is_checked():  # the site undid it: leave it for Nazir
-        raise ValueError(f"could not select {option['label']!r}")
+        raise ValueError("the box did not stay ticked")
 
 
 # Ways forms phrase a plain answer as a longer option ("I have never been employed by ...").
@@ -269,9 +280,20 @@ _SYNONYMS = {
 }
 
 
+_LIVES_THERE = re.compile(
+    r"\bI (am|currently|live|reside)\b(?! not).*\b(based|located|live|reside)", re.I
+)
+
+
 def _best_option(options: list[str], value: str) -> str | None:
     clean = [o.strip() for o in options if o.strip()]
     want = value.lower()
+    if want == "yes":  # willing to work there is not the same as living there
+        clean = [o for o in clean if not _LIVES_THERE.search(o)]
+    if want == "company careers page":  # not "College Careers Page / Event"
+        clean = [o for o in clean if not re.search(r"college|university|campus", o, re.I)]
+    if want.isdigit() and any(re.search(r"\d\s*\+?\s*(years|yrs)", o, re.I) for o in clean):
+        return _years_option(clean, int(want))
     loose = len(want) > 3  # "No" must not match inside "I do not know"
     for test in (
         lambda o: o == want or (want, o) == ("male", "man"),
@@ -286,6 +308,22 @@ def _best_option(options: list[str], value: str) -> str | None:
             if test(o.lower()):
                 return o
     return None
+
+
+def _years_option(options: list[str], years: int) -> str | None:
+    """The choice that holds this many years: "2 Years", "1-3 Years", or the highest "N+ Years"."""
+    best, best_from = None, -1
+    for o in options:
+        m = re.search(r"(\d+)(?:\s*(?:-|–|to)\s*(\d+)|\s*(\+))?", o)
+        if not m or re.search(r"less|under|below|fewer", o, re.I):
+            continue
+        low = int(m.group(1))
+        high = int(m.group(2)) if m.group(2) else (99 if m.group(3) else low)
+        if low == years and high in (low, 99):
+            return o
+        if low <= years <= high and best_from < 0 or (m.group(3) and best_from < low <= years):
+            best, best_from = o, low
+    return best
 
 
 def unfilled_required(page: Page, filled: set[str]) -> list[str]:

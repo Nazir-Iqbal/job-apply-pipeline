@@ -51,16 +51,22 @@ _IF_LOCATED = re.compile(
     r"(?:the )?([a-z .]+?),? (?:in )?(?:what|which|please)\b"
 )
 _ASKS_DETAIL = re.compile(r"^(what|where|which|who)\b|\bwhat (city|state|country|address)\b")
-_HEARD = re.compile(r"\b(hear|find|learn)\b.*\b(about|of)\b")
+# The same question at every company, even when it names the company.
+_SHARED = re.compile(
+    r"\b(hear|find|learn)\b.*\b(about|of)\b|\b(did you|come to) know about\b"
+    r"|demographic data survey"
+)
+# "Notice Period (In Days)", "Expected CTC (In Lakhs)": only the number goes in.
+_UNIT_GIVEN = re.compile(r"\bin (days|lakhs?|lpa)\b")
 # Depends on the job, not on Nazir, so one answer must not be reused for the next job.
 JOB_SPECIFIC = re.compile(r"anticipat\w* working|interested in relocating|which (office|location)")
 
 
 def question_key(label: str, company: str) -> str:
-    """How a learned question is looked up. "How did you hear about Acme?" is the same question
-    at every company; other questions naming the company are not."""
+    """How a learned question is looked up. "How did you hear about Acme?" and the consent to
+    store survey answers are the same everywhere; other questions naming the company are not."""
     text = normalize(label)
-    if _HEARD.search(text):
+    if _SHARED.search(text):
         text = text.replace(company.lower(), "{company}")
     return text[:300]
 
@@ -95,6 +101,8 @@ class AnswerBook:
         # A bare Yes/No does not answer "What city do you live in?".
         if found and found.value in ("Yes", "No") and _ASKS_DETAIL.search(text):
             return self._learned(label, company)
+        if found and _UNIT_GIVEN.search(text) and (m := re.match(r"\d+(\.\d+)?\b", found.value)):
+            return Resolved(m.group(), found.source)
         return found
 
     def _rule(self, text: str, company: str, in_india: bool) -> Resolved | None:
