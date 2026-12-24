@@ -43,3 +43,37 @@ def test_yes_no_question_is_read_filled_and_required():
         assert (field.value, field.empty) == ("Yes", False)  # what a person sees, so it is learned
         assert forms.unfilled_required(page, set()) == []
         browser.close()
+
+
+LOCATION = """
+<div class="_fieldEntry_1" data-field-path="_systemfield_location">
+  <label class="_required_f7cvd_91" for="_systemfield_location">Location</label>
+  <div class="_inputContainer_"><input role="combobox" placeholder="Start typing..."></div>
+  <div id="list"></div>
+</div>
+<script>
+  const box = document.querySelector("input"), list = document.getElementById("list");
+  box.oninput = () => setTimeout(() => {
+    const all = ["Punerot, Vosges, France", "Pune, Maharashtra, India"];
+    list.innerHTML = box.value === "Pune" ? all.map(o => `<div role="option">${o}</div>`).join("")
+      : `<div role="option">Puno, Puno, Peru</div>`;
+    for (const o of list.children) {
+      o.onclick = () => { box.value = o.innerText; list.innerHTML = ""; };
+    }
+  }, 300);
+</script>
+"""
+
+
+def test_location_box_without_id_or_name():
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.set_content(LOCATION)
+        (field,) = forms.read_fields(page)
+        assert (field.kind, field.label, field.required) == ("combobox", "Location", True)
+        assert forms.unfilled_required(page, set()) == ["Location"]
+        assert forms.fill(page, field, "Pune, India")
+        (field,) = forms.read_fields(page)
+        assert field.value == "Pune, Maharashtra, India"
+        browser.close()

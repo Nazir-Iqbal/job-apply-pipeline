@@ -30,7 +30,14 @@ FIELDS_JS = r"""
     return el.getAttribute('aria-label') || el.placeholder || '';
   };
   const clean = (t) => (t || '').replace(/\s+/g, ' ').trim();
-  const keyOf = (el) => el.id ? `#${CSS.escape(el.id)}` : (el.name ? `[name="${el.name}"]` : null);
+  const keyOf = (el) => {
+    if (el.id) return `#${CSS.escape(el.id)}`;
+    if (el.name) return `[name="${el.name}"]`;
+    // Ashby's Location box has neither, only a marker on the element around it.
+    const entry = el.closest('[data-field-path]');
+    return entry ? `[data-field-path="${entry.dataset.fieldPath}"] ${el.tagName.toLowerCase()}`
+      : null;
+  };
   const optionLabel = (el) => {
     const l = (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`))
       || el.closest('label');
@@ -224,7 +231,11 @@ def fill(page: Page, field: Field, value: str) -> bool:
                 # Long lists (cities, schools) only show matches while keys are being typed.
                 loc.press_sequentially(value.split(",")[0], delay=80)
                 options.first.wait_for(timeout=6000)
-                pick = _best_option(options.all_inner_texts(), value)
+                for _ in range(8):  # suggestions for the first letters can show before the rest
+                    page.wait_for_timeout(500)
+                    pick = _best_option(options.all_inner_texts(), value)
+                    if pick is not None:
+                        break
             if pick is None:
                 page.keyboard.press("Escape")
                 return False
