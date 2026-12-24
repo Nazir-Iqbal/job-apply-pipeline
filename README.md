@@ -106,6 +106,11 @@ Every admin page has links to the Dashboard, Apply page, Review queue, Applicati
 applications that still need you. The Applications list shows each one's browser state and
 latest note.
 
+To use your Windows Chrome instead of the Chromium inside WSL, set `APPLY_BROWSER=windows-chrome`
+in `.env`. The helper starts Chrome with a profile of its own (Chrome only allows remote control on
+a separate profile) and drives it over its debugging port, which needs WSL's mirrored networking
+(`networkingMode=mirrored`, see `docs/wslconfig.example`).
+
 Batch modes from the terminal:
 
 ```bash

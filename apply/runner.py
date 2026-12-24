@@ -7,6 +7,7 @@ bank, a rule, or a draft written from the profile is left for Nazir.
 
 import logging
 import os
+import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -232,14 +233,9 @@ def run(applications, mode: str, headless: bool, drafter=None) -> list[tuple[App
             drafter = None
     results = []
     with sync_playwright() as p:
-        ctx = p.chromium.launch_persistent_context(
-            str(settings.APPLY["BROWSER_PROFILE_DIR"]),
-            headless=headless,
-            viewport=None,
-            args=["--start-maximized"],
-        )
+        ctx, browser = open_browser(p, headless)
         closed = []
-        ctx.on("close", lambda _: closed.append(True))
+        (browser or ctx).on("disconnected" if browser else "close", lambda _: closed.append(True))
         try:
             for app in applications:
                 if closed:
@@ -251,7 +247,7 @@ def run(applications, mode: str, headless: bool, drafter=None) -> list[tuple[App
                 if mode == "auto" and outcome.startswith("submitted"):
                     time.sleep(settings.APPLY["AUTO_GAP_SECONDS"])
         finally:
-            _close(ctx, closed)
+            _close(browser or ctx, closed)
     return results
 
 
@@ -259,7 +255,53 @@ A = Application.Agent
 APPLY_PAGE = "http://localhost:8000/admin/apply/"
 
 
-def _close(ctx: BrowserContext, closed: list):
+def open_browser(p, headless: bool):
+    """The browser forms are filled in. Returns (context, browser); browser is set when the
+    Windows Chrome is used, and closing it only disconnects (Chrome stays open)."""
+    cfg = settings.APPLY
+    if headless or cfg["BROWSER"] != "windows-chrome":
+        ctx = p.chromium.launch_persistent_context(
+            str(cfg["BROWSER_PROFILE_DIR"]),
+            headless=headless,
+            viewport=None,
+            args=["--start-maximized"],
+        )
+        return ctx, None
+    url = f"http://localhost:{cfg['CDP_PORT']}"
+    try:
+        browser = p.chromium.connect_over_cdp(url)  # already open from an earlier run
+    except PlaywrightError:
+        local = subprocess.run(
+            ["cmd.exe", "/c", "echo %LOCALAPPDATA%"], capture_output=True, text=True
+        ).stdout.strip()
+        subprocess.Popen(
+            [
+                cfg["WINDOWS_CHROME"],
+                f"--remote-debugging-port={cfg['CDP_PORT']}",
+                f"--user-data-dir={local}\\job-pipeline-chrome",  # Chrome refuses the default
+                "--start-maximized",
+                "--no-first-run",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        for _ in range(30):
+            time.sleep(1)
+            try:
+                browser = p.chromium.connect_over_cdp(url)
+                break
+            except PlaywrightError:
+                pass
+        else:
+            raise RuntimeError(
+                f"Couldn't reach the Windows Chrome on {url}. WSL needs mirrored networking: "
+                "see docs/wslconfig.example."
+            ) from None
+    return (browser.contexts[0] if browser.contexts else browser.new_context()), browser
+
+
+def _close(ctx, closed: list):
+    """Close Playwright's Chromium, or disconnect from the Windows Chrome (which stays open)."""
     if closed:
         return
     try:
@@ -410,14 +452,9 @@ def serve(drafter=None):
             drafter = None
     tabs: dict[int, Tab] = {}
     with sync_playwright() as p:
-        ctx = p.chromium.launch_persistent_context(
-            str(settings.APPLY["BROWSER_PROFILE_DIR"]),
-            headless=False,
-            viewport=None,
-            args=["--start-maximized"],
-        )
+        ctx, browser = open_browser(p, headless=False)
         closed = []
-        ctx.on("close", lambda _: closed.append(True))
+        (browser or ctx).on("disconnected" if browser else "close", lambda _: closed.append(True))
         home = ctx.pages[0] if ctx.pages else ctx.new_page()
         for attempt in range(45):  # the website container takes a few seconds after `up -d`
             try:
@@ -445,5 +482,5 @@ def serve(drafter=None):
             pass
         finally:
             Application.objects.filter(pk__in=list(tabs)).update(agent_state=A.IDLE)
-            _close(ctx, closed)
+            _close(browser or ctx, closed)
     print("Browser helper stopped.")

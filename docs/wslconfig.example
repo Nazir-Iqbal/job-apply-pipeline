@@ -4,3 +4,6 @@
 memory=14GB
 processors=12
 swap=8GB
+# Shares localhost between Windows and WSL, so the apply helper can drive the Windows Chrome
+# (APPLY_BROWSER=windows-chrome in .env).
+networkingMode=mirrored

@@ -145,6 +145,11 @@ APPLY = {
     "AUTO_GAP_SECONDS": 60,  # pause between auto submissions
     "MAX_PER_COMPANY_30D": 2,
     "BROWSER_PROFILE_DIR": BASE_DIR / "browser_profile",
+    # "chromium": Playwright's Chromium inside WSL. "windows-chrome": the Windows Chrome, started
+    # with a profile of its own and driven over its debugging port (needs WSL mirrored networking).
+    "BROWSER": env("APPLY_BROWSER", default="chromium"),
+    "WINDOWS_CHROME": "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe",
+    "CDP_PORT": 9222,
     "SCREENSHOT_DIR": BASE_DIR / "screenshots",
 }
 

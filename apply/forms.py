@@ -3,6 +3,7 @@ their visible labels, so Greenhouse, Ashby and Lever forms go through the same c
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from playwright.sync_api import Page
 
@@ -93,8 +94,11 @@ def fill(page: Page, field: Field, value: str) -> bool:
     try:
         if field.kind in TEXT_KINDS:
             loc.fill(value)
-        elif field.kind == "file":
-            loc.set_input_files(value)
+        elif field.kind == "file":  # sent as bytes, so it also works for the Windows Chrome
+            pdf = Path(value)
+            loc.set_input_files(
+                {"name": pdf.name, "mimeType": "application/pdf", "buffer": pdf.read_bytes()}
+            )
         elif field.kind == "checkbox":  # e.g. "I acknowledge the privacy notice"
             if value.lower() == "yes":
                 loc.check()
