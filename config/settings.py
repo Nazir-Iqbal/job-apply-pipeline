@@ -81,6 +81,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "collectors.tasks.collect_all",
         "schedule": crontab(hour=6, minute=0),
     },
+    "read-job-alerts": {  # alerts arrive through the day; the morning run reads them too
+        "task": "collectors.tasks.read_job_alerts",
+        "schedule": crontab(hour="10,14,19", minute=15),
+    },
 }
 
 # Collectors

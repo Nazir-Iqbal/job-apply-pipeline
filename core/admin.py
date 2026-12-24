@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.db.models import OuterRef, Subquery
 
-from .models import Application, ApplicationEvent, Company, Job, PipelineRun
+from .models import AlertEmail, Application, ApplicationEvent, Company, Job, PipelineRun
 
 
 @admin.register(Company)
@@ -65,6 +65,13 @@ class ApplicationAdmin(admin.ModelAdmin):
             app.move_to(Application.Status.SUBMITTED, note="Applied by hand")
             done += 1
         self.message_user(request, f"Marked {done} application(s) as submitted.")
+
+
+@admin.register(AlertEmail)
+class AlertEmailAdmin(admin.ModelAdmin):
+    list_display = ["received_at", "site", "subject", "counts", "problem"]
+    list_filter = ["site"]
+    search_fields = ["subject"]
 
 
 @admin.register(PipelineRun)

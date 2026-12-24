@@ -217,6 +217,24 @@ class ApplicationEvent(models.Model):
         return f"{self.from_status} -> {self.to_status}"
 
 
+class AlertEmail(models.Model):
+    """A job-alert email that was read, so it is read only once."""
+
+    message_id = models.CharField(max_length=300, unique=True)
+    site = models.CharField(max_length=20, db_index=True)
+    subject = models.CharField(max_length=300, blank=True)
+    received_at = models.DateTimeField()
+    counts = models.JSONField(default=dict, blank=True)
+    problem = models.CharField(max_length=200, blank=True)
+    read_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-received_at"]
+
+    def __str__(self):
+        return self.subject
+
+
 class PipelineRun(models.Model):
     class Result(models.TextChoices):
         RUNNING = "running", "Running"

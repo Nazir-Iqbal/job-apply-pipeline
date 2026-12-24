@@ -6,9 +6,11 @@ import httpx
 from celery import shared_task
 from django.conf import settings
 
+from core import inbox
 from core.models import Company
 from core.runs import track_run
 
+from . import alerts
 from .ingest import upsert_jobs
 from .platforms import PLATFORMS, make_client
 
@@ -55,7 +57,25 @@ def collect_all() -> dict:
             counts["errors"] = errors
         if companies and len(errors) == len(companies):
             raise RuntimeError(f"all {len(companies)} companies failed")
+    try:  # a problem with the inbox shows as its own failed run and must not stop scoring
+        read_job_alerts(score=False)
+    except Exception as exc:
+        log.warning("job alerts not read: %s", exc)
     if settings.SCORE_AFTER_COLLECT:
+        from matching.tasks import score_jobs
+
+        score_jobs.delay()
+    return dict(counts)
+
+
+@shared_task
+def read_job_alerts(score: bool = True, days: int = 3) -> dict:
+    """Add the jobs from new job-alert emails, and score them if there are any."""
+    if not inbox.configured():
+        return {}
+    with track_run("alerts") as counts:
+        counts.update(alerts.read_alerts(days=days))
+    if score and counts.get("new") and settings.SCORE_AFTER_COLLECT:
         from matching.tasks import score_jobs
 
         score_jobs.delay()

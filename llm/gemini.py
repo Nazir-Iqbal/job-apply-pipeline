@@ -5,7 +5,7 @@ from string import Template
 
 import httpx
 
-from .base import DraftResult, JobInput, LLMError, RateLimited, ScoreResult
+from .base import AlertJob, DraftResult, JobInput, LLMError, RateLimited, ScoreResult
 
 PROMPTS = Path(__file__).parent / "prompts"
 SCORE_PROMPT_VERSION = "score_job_v1"
@@ -15,6 +15,17 @@ DRAFT_SCHEMA = {
     "type": "OBJECT",
     "properties": {"answer": {"type": "STRING"}, "answerable": {"type": "BOOLEAN"}},
     "required": ["answer", "answerable"],
+}
+EXTRACT_PROMPT_VERSION = "extract_jobs_v1"
+EXTRACT_LIMIT = 24000  # characters of an alert email
+_JOB_FIELDS = ["title", "company", "location", "experience", "salary", "summary"]
+EXTRACT_SCHEMA = {
+    "type": "ARRAY",
+    "items": {
+        "type": "OBJECT",
+        "properties": {"link": {"type": "INTEGER"}} | {k: {"type": "STRING"} for k in _JOB_FIELDS},
+        "required": ["link", *_JOB_FIELDS],
+    },
 }
 JD_LIMIT = 8000  # characters of the job description sent to the model
 
@@ -117,6 +128,16 @@ class GeminiClient:
         return DraftResult(
             answer=answer if answerable else "", answerable=answerable, model=self.name
         )
+
+    def extract_jobs(self, text: str, site: str) -> list[AlertJob]:
+        prompt = Template((PROMPTS / f"{EXTRACT_PROMPT_VERSION}.md").read_text()).substitute(
+            site=site, text=text[:EXTRACT_LIMIT]
+        )
+        out, _ = self._generate(prompt, EXTRACT_SCHEMA)
+        return [
+            AlertJob(int(j["link"]), **{k: str(j.get(k, "")).strip() for k in _JOB_FIELDS})
+            for j in out
+        ]
 
     def score_job(
         self, job: JobInput, profile: dict, variants: dict[str, str], default_variant: str

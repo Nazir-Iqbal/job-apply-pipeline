@@ -47,7 +47,7 @@ def detect_remote(location: str, hint: bool | None) -> bool | None:
 
 
 _LPA = re.compile(
-    r"(\d{1,3}(?:\.\d+)?)\s*(?:-|–|—|to)\s*(\d{1,3}(?:\.\d+)?)\s*(?:lpa|lakhs?(?: per annum)?)",
+    r"(\d{1,3}(?:\.\d+)?)\s*(?:-|–|—|to)\s*(\d{1,3}(?:\.\d+)?)\s*(?:lpa|la(?:kh|c)s?)",
     re.I,
 )
 

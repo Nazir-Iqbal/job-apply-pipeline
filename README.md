@@ -38,6 +38,22 @@ docker compose exec web python manage.py find_board razorpay --csv  # rows for d
 
 Add companies by appending rows to `data/companies_seed.csv` and running `load_companies` again.
 
+## Job alerts from Naukri, LinkedIn and others
+
+Turn on email job alerts on the job sites, sent to `GMAIL_ADDRESS`. The pipeline reads them with
+the morning run and at 10:15, 14:15 and 19:15 (`collectors.tasks.read_job_alerts`): it finds the
+job links, has the LLM pick out title, company, place, experience and pay, and adds the jobs to
+the same scoring and review as the rest. Supported: Naukri, LinkedIn, Instahyre, Indeed, Hirist,
+Foundit, Cutshort. The inbox is only read, and the sites themselves are never fetched, so these
+jobs have the alert's summary instead of the full description, and you apply on the site.
+
+```bash
+docker compose exec web python manage.py read_alerts --days 14   # now, looking back 14 days
+```
+
+**Alert emails** in admin lists each email read, the jobs found and any problem. Needs a Gmail app
+password (`GMAIL_APP_PASSWORD`, 16 letters), not the account password.
+
 ## Scoring and the review console
 
 After each successful collection, `matching.tasks.score_jobs` runs three steps:

@@ -42,7 +42,9 @@ def dashboard(request):
         (S.SKIPPED, "Skipped in review"),
     ]
     open_jobs = Job.objects.filter(closed_at__isnull=True)
-    last_runs = [PipelineRun.objects.filter(stage=stage).first() for stage in ("collect", "score")]
+    last_runs = [
+        PipelineRun.objects.filter(stage=stage).first() for stage in ("collect", "alerts", "score")
+    ]
 
     context = {
         **admin.site.each_context(request),

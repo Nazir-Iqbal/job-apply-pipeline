@@ -5,7 +5,7 @@ from core.models import Job
 
 def application_url(job: Job) -> str | None:
     token, job_id = job.company.board_token, job.external_id
-    if not token or not job_id:
+    if not token or not job_id or ":" in job_id:  # "naukri:123" came from an alert email
         return None
     return {
         # The embed form, because many companies redirect the board page to their own careers

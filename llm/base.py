@@ -47,6 +47,19 @@ class DraftResult:
     model: str = ""
 
 
+@dataclass
+class AlertJob:
+    """One job listed in a job-alert email. `link` is the number of its link in the email."""
+
+    link: int
+    title: str
+    company: str
+    location: str = ""
+    experience: str = ""
+    salary: str = ""
+    summary: str = ""
+
+
 class LLMClient(Protocol):
     name: str
 
@@ -55,3 +68,5 @@ class LLMClient(Protocol):
     ) -> ScoreResult: ...
 
     def draft_answer(self, question: str, job: JobInput, profile: dict) -> DraftResult: ...
+
+    def extract_jobs(self, text: str, site: str) -> list[AlertJob]: ...

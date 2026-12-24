@@ -18,6 +18,7 @@ from django.utils import timezone
 from playwright.sync_api import BrowserContext, Page, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
+from core import inbox
 from core.models import Application
 from llm import LLMError
 from llm.base import JobInput
@@ -605,6 +606,11 @@ def serve(drafter=None):
             drafter = get_client("draft")
         except LLMError:
             drafter = None
+    try:
+        with inbox.open_inbox():
+            print("Inbox connected: emailed security codes are entered for you.")
+    except inbox.InboxError as exc:
+        print(f"Security codes won't be entered for you: {exc}")
     tabs: dict[int, Tab] = {}
     flagged: set[str] = set()  # platforms that flagged a submission as spam this session
     session = None  # (ctx, browser, closed) while the browser is open

@@ -59,6 +59,7 @@
         <td class="job">
           <a href="{{ app.job.url }}" target="_blank">{{ app.job.title }}</a>
           <div class="meta">{{ app.job.company.name }} · {{ app.job.location|default:"Location not stated" }}
+            · from {{ app.job.sources|join:", " }}
             · resume: {{ app.resume_variant|default:"default" }}
             · <a href="{% url 'admin:core_application_change' app.pk %}">details</a></div>
         </td>

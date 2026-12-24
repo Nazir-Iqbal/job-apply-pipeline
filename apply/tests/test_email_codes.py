@@ -3,6 +3,7 @@ from email.message import EmailMessage
 from email.utils import format_datetime
 
 from apply import email_codes
+from core import inbox
 
 GREENHOUSE_BODY = (
     "Copy and paste this code into the security code field on your application: 46650814 "
@@ -55,12 +56,12 @@ def test_fetch_code_takes_the_newest_code_sent_after_submit(monkeypatch, setting
     settings.GMAIL_ADDRESS, settings.GMAIL_APP_PASSWORD = "me@example.com", "app-password"
     now = datetime.now(UTC)
     subject = "Security code for your application to Stripe"
-    inbox = [
+    messages = [
         mail(subject, GREENHOUSE_BODY.replace("46650814", "11111111"), now - timedelta(hours=2)),
         mail("Security code for your application to Coinbase", GREENHOUSE_BODY, now),
         mail(subject, GREENHOUSE_BODY.replace("46650814", "22222222"), now),
     ]
-    monkeypatch.setattr(email_codes.imaplib, "IMAP4_SSL", FakeImap(inbox))
+    monkeypatch.setattr(inbox.imaplib, "IMAP4_SSL", FakeImap(messages))
     since = now - timedelta(minutes=1)
     assert email_codes.fetch_code("Stripe", since, wait_seconds=0) == "22222222"
     assert email_codes.fetch_code("Datadog", since, wait_seconds=0) is None
