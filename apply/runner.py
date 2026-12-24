@@ -362,7 +362,16 @@ def serve(drafter=None):
         closed = []
         ctx.on("close", lambda _: closed.append(True))
         home = ctx.pages[0] if ctx.pages else ctx.new_page()
-        home.goto(APPLY_PAGE)
+        for attempt in range(45):  # the website container takes a few seconds after `up -d`
+            try:
+                home.goto(APPLY_PAGE)
+                break
+            except PlaywrightError:
+                if attempt == 0:
+                    print("Waiting for the website on localhost:8000 to start...")
+                time.sleep(2)
+        else:
+            print(f"The website didn't answer; open {APPLY_PAGE} once it's up.")
         print(f"Browser helper running. Apply page: {APPLY_PAGE}  (Ctrl+C to stop)")
         try:
             while not closed:
