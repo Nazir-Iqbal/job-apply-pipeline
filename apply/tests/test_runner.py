@@ -398,3 +398,107 @@ def test_a_box_that_gets_unticked_is_ticked_again(setup):
         assert page.is_checked("#c") and result.missing == []
         browser.close()
         connections.close_all()
+
+
+def _serve(browser, body):
+    ctx = browser.new_context()
+    ctx.route(
+        "https://job-boards.greenhouse.io/**",
+        lambda r: r.fulfill(body=body, content_type="text/html"),
+    )
+    return ctx
+
+
+def _another(app, external_id="2"):
+    company = Company.objects.create(name="Globex", platform="greenhouse", board_token="globex")
+    job = Job.objects.create(company=company, external_id=external_id, title="Backend", url="u")
+    return Application.objects.create(
+        job=job, status=Application.Status.APPROVED, resume_variant="ai_engineer"
+    )
+
+
+ASHBY_FORM = FORM.replace(
+    "document.body.innerHTML = '<h1>Thank you for applying!</h1>';",
+    "document.getElementById('done').innerHTML = '<div class=ashby-application-form-success-'"
+    " + 'container>Your application was successfully submitted.</div>';",
+).replace("<body>", "<body><p>Thanks for your interest in us!</p><div id=done></div>")
+
+
+def test_a_form_that_thanks_for_the_interest_is_not_a_confirmation(setup):
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx, tabs = _serve(browser, ASHBY_FORM), {}
+        setup.set_agent(Application.Agent.AUTO)
+        serve_once(ctx, tabs, AnswerBook(), FakeDrafter(), {})
+        setup.refresh_from_db()
+        assert setup.status == Application.Status.NEEDS_HUMAN and setup.pk in tabs
+
+        page = tabs[setup.pk].page
+        page.fill("#q3", "Not listed")
+        page.get_by_role("button", name="Submit application").click()
+        serve_once(ctx, tabs, AnswerBook(), FakeDrafter(), {})
+        setup.refresh_from_db()
+        assert setup.status == Application.Status.SUBMITTED
+        assert page.is_closed() and len(ctx.pages) == 1  # Chrome would quit with its last tab
+        browser.close()
+        connections.close_all()
+
+
+def test_submitted_then_closed_at_once_still_counts(setup):
+    Answer.objects.filter(key="ref").delete()
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx, tabs = _serve(browser, FORM), {}
+        setup.set_agent(Application.Agent.REQUESTED)
+        serve_once(ctx, tabs, AnswerBook(), FakeDrafter(), {})
+        page = tabs[setup.pk].page
+        page.fill("#q3", "Jane Doe")
+        page.get_by_role("button", name="Submit application").click()
+        page.wait_for_timeout(400)
+        page.close()  # before the helper looks at the tab again
+        serve_once(ctx, tabs, AnswerBook(), FakeDrafter(), {})
+        setup.refresh_from_db()
+        assert setup.status == Application.Status.SUBMITTED
+        assert LearnedAnswer.objects.get(question="name of a referee").answer == "Jane Doe"
+        browser.close()
+        connections.close_all()
+
+
+def test_confirmation_page_is_known_by_its_address(setup):
+    from apply import forms
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = _serve(browser, "<p>See you soon</p>").new_page()
+        page.goto("https://job-boards.greenhouse.io/embed/job_app?for=acme&token=1")
+        assert not forms.submitted(page)
+        page.goto("https://job-boards.greenhouse.io/embed/job_app/confirmation?for=acme&token=1")
+        assert forms.submitted(page)
+        browser.close()
+
+
+def test_answer_on_one_form_lets_the_waiting_one_go_through(setup):
+    Answer.objects.filter(key="ref").delete()
+    other, drafter = _another(setup), None  # no drafts: the open questions are answered below
+    for key, pattern in (("why", "why do you want"), ("hard", "hard problem")):
+        Answer.objects.create(key=key, label=key, answer="Because", patterns=[pattern])
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx, tabs, book = _serve(browser, FORM), {}, AnswerBook()
+        for app in (setup, other):
+            app.set_agent(Application.Agent.AUTO)
+        serve_once(ctx, tabs, book, drafter, {})
+        assert set(tabs) == {setup.pk, other.pk}
+
+        page = tabs[setup.pk].page
+        page.fill("#q3", "Jane Doe")
+        page.get_by_role("button", name="Submit application").click()
+        serve_once(ctx, tabs, book, drafter, {})  # learns, and queues the other one again
+        other.refresh_from_db()
+        assert other.agent_state == Application.Agent.AUTO and not tabs
+        serve_once(ctx, tabs, book, drafter, {})
+        for app in (setup, other):
+            app.refresh_from_db()
+            assert app.status == Application.Status.SUBMITTED
+        browser.close()
+        connections.close_all()

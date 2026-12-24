@@ -77,3 +77,23 @@ def test_location_box_without_id_or_name():
         (field,) = forms.read_fields(page)
         assert field.value == "Pune, Maharashtra, India"
         browser.close()
+
+
+LEVER = """
+<li class="application-question"><label><div class="application-label">Full name<span>✱</span></div>
+  <div class="application-field"><input type="text" name="name" required></div></label></li>
+<li class="application-question"><div class="application-label">Notice period</div>
+  <div class="application-field"><input type="number" name="cards[1][field0]"></div></li>
+"""
+
+
+def test_lever_titles_and_number_boxes():
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.set_content(LEVER)
+        name, notice = forms.read_fields(page)
+        assert (name.label, notice.label) == ("Full name*", "Notice period")
+        assert forms.fill(page, notice, "30 days")
+        assert forms.read_fields(page)[1].value == "30"
+        browser.close()

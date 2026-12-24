@@ -1,6 +1,7 @@
 """Read and fill application forms in a Playwright page. Platform-neutral: fields are found by
 their visible labels, so Greenhouse, Ashby and Lever forms go through the same code."""
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -14,6 +15,10 @@ log = logging.getLogger(__name__)
 FIELDS_JS = r"""
 () => {
   const labelEl = (el) => {
+    const lever = el.closest('.application-question');  // Lever: the title sits beside the field
+    if (lever && lever.querySelector('.application-label')) {
+      return lever.querySelector('.application-label');
+    }
     for (const ref of [el.id, el.name]) {
       if (!ref) continue;
       const l = document.querySelector(`label[for="${CSS.escape(ref)}"]`);
@@ -32,7 +37,7 @@ FIELDS_JS = r"""
       ? lab.innerText : lab.innerText.slice(0, 200);
     return el.getAttribute('aria-label') || el.placeholder || '';
   };
-  const clean = (t) => (t || '').replace(/\s+/g, ' ').trim();
+  const clean = (t) => (t || '').replace(/✱/g, '*').replace(/\s+/g, ' ').trim();
   const keyOf = (el) => {
     if (el.id) return `#${CSS.escape(el.id)}`;
     if (el.name) return `[name="${el.name}"]`;
@@ -117,16 +122,39 @@ FIELDS_JS = r"""
 }
 """
 
-SUCCESS = re.compile(
+SUCCESS = (
     r"thank(s| you) for (applying|your (application|interest|submission))"
-    r"|application (has been |was )?(submitted|received|sent)"
+    r"|application (has been |was )?(successfully )?(submitted|received|sent)"
     r"|we('ve| have) received your application"
-    r"|your application (is|has been) (in|submitted|received)",
-    re.I,
+    r"|your application (is|has been) (in|submitted|received)"
 )
 # The site refused the submission as spam (Ashby: "We couldn't submit your application ...
 # flagged as possible spam").
 FLAGGED = re.compile(r"flagged as (possible )?spam|couldn.t submit your application", re.I)
+# The confirmation page. A form can say "thanks for your interest" too, so while its resume box is
+# still there nothing was sent; Ashby keeps the page and marks its confirmation.
+SENT_JS = (
+    "() => { if (document.querySelector('.ashby-application-form-success-container')) return true;"
+    "  if (/\\/(confirmation|thanks)\\b/.test(location.pathname)) return true;"  # Greenhouse, Lever
+    "  if (!document.body || document.querySelector('input[type=file]')) return false;"
+    "  const text = document.body.innerText;"
+    f"  return new RegExp({json.dumps(SUCCESS)}, 'i').test(text)"
+    f"    && !new RegExp({json.dumps(FLAGGED.pattern)}, 'i').test(text); }}"
+)
+# Report the confirmation as soon as it shows, also on a page the form leads to, so it counts even
+# if the tab is closed right after or the helper is busy with another form.
+WATCH_SENT_JS = (
+    "(() => { if (window !== window.top) return; const sent = "
+    + SENT_JS
+    + """;
+  let timer;
+  const look = () => { clearTimeout(timer); timer = setTimeout(() => {
+    if (sent()) window.pipelineSent(); }, 100); };
+  new MutationObserver(look).observe(document, {childList: true, subtree: true});
+  document.addEventListener('DOMContentLoaded', look);
+  look();
+})()"""
+)
 TEXT_KINDS = {"text", "email", "tel", "url", "number", "textarea", "search"}
 
 
@@ -166,10 +194,14 @@ WATCH_JS = (
 )
 
 
-def watch(page: Page, on_change):
-    """Call on_change(fields) with the form's current values whenever they change."""
+def watch(page: Page, on_change, on_sent):
+    """Call on_change(fields) with the form's current values whenever they change, and on_sent()
+    when the confirmation shows."""
     page.expose_binding("pipelineNote", lambda _, raw: on_change([Field(**r) for r in raw]))
     page.evaluate(WATCH_JS)
+    page.expose_binding("pipelineSent", lambda _: on_sent())
+    page.add_init_script(WATCH_SENT_JS)
+    page.evaluate(WATCH_SENT_JS)
 
 
 def read_fields(page: Page) -> list[Field]:
@@ -187,6 +219,8 @@ def fill(page: Page, field: Field, value: str) -> bool:
     loc = page.locator(field.key).first
     try:
         if field.kind in TEXT_KINDS:
+            if field.kind == "number" and (m := re.search(r"\d+(\.\d+)?", value)):
+                value = m.group()  # "30 days" -> "30"
             loc.fill(value)
         elif field.kind == "file":  # sent as bytes, so it also works for the Windows Chrome
             pdf = Path(value)
@@ -344,8 +378,10 @@ def _body(page: Page) -> str:
 
 
 def submitted(page: Page) -> bool:
-    body = _body(page)
-    return bool(SUCCESS.search(body)) and not FLAGGED.search(body)
+    try:
+        return page.evaluate(SENT_JS)
+    except Exception:  # the page is loading or closed
+        return False
 
 
 def flagged(page: Page) -> bool:

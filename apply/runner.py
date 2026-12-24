@@ -44,6 +44,7 @@ class Filled:
     missing: list = field(default_factory=list)  # required labels left for Nazir
     screenshot: str = ""
     watch: dict = field(default_factory=dict)  # key -> Watched: every question on the form
+    unanswered: list = field(default_factory=list)  # required fields with no known answer
 
 
 @dataclass
@@ -102,6 +103,8 @@ def fill_form(page: Page, app: Application, book: AnswerBook, drafter, profile: 
             result.answers[f.label or f.key] = {"value": value, "source": source}
             typed[f.key] = value
             sources[f.key] = source
+        elif not value and f.required:
+            result.unanswered.append(f)
     for f in forms.read_fields(page):  # a later field (e.g. resume autofill) can clear earlier ones
         if f.key in typed and f.empty:
             forms.fill(page, f, typed[f.key])
@@ -359,6 +362,7 @@ def serve_once(
         agent_state__in=(A.REQUESTED, A.AUTO), status__in=(S.APPROVED, S.NEEDS_HUMAN)
     ).select_related("job__company")
     for app in requested:
+        lines += _check_tabs(tabs, book)  # forms Nazir finished while others were being filled
         name = f"{app.job.company.name} | {app.job.title}"
         auto = app.agent_state == A.AUTO
         url = application_url(app.job)
@@ -381,8 +385,8 @@ def serve_once(
             _hand_over(app, A.FAILED, f"Could not fill the form: {exc}")
             lines.append(f"- {name}: could not fill ({str(exc)[:80]})")
             continue
-        tab = Tab(page, filled.watch)
-        forms.watch(page, tab.note)
+        tab = Tab(page, filled.watch, auto=auto, unanswered=filled.unanswered)
+        forms.watch(page, tab.note, tab.confirmed)
         missing = "; ".join(filled.missing)
         platform = app.job.company.get_platform_display()
         flagged = flagged if flagged is not None else set()
@@ -413,7 +417,7 @@ def serve_once(
                 app.save(update_fields=["screenshot_path", "updated_at"])
                 app.move_to(S.SUBMITTED, note="Submitted automatically from the Apply page")
                 app.set_agent(A.IDLE)
-                page.close()
+                _close_tab(page)
                 lines.append(f"- {name}: submitted automatically")
                 continue
             if forms.flagged(page):
@@ -434,7 +438,7 @@ def serve_once(
             note = f"Still to answer: {missing}" if missing else ""
         if auto and platform in flagged:  # to be sent from the everyday Chrome: nothing to do here
             _hand_over(app, A.FAILED, note)
-            page.close()
+            _close_tab(page)
             lines.append(f"- {name}: {note}")
             continue
         if auto:
@@ -447,23 +451,42 @@ def serve_once(
         tabs[app.pk] = tab
         lines.append(f"- {name}: {note or 'filled, finish it in the browser'}")
 
+    return lines + _check_tabs(tabs, book)
+
+
+def _close_tab(page: Page):
+    """Close a tab that is done. Chrome quits with its last tab, so leave an empty one."""
+    if page.is_closed():
+        return
+    if len(page.context.pages) == 1:
+        page.context.new_page()
+    page.close()
+
+
+def _check_tabs(tabs: dict, book) -> list[str]:
+    """Look at the open forms: learn from, record and close the ones Nazir finished."""
+    lines, learned_any = [], 0
     for pk, tab in list(tabs.items()):
         app = Application.objects.select_related("job__company").get(pk=pk)
         name = f"{app.job.company.name} | {app.job.title}"
         if app.status not in (S.APPROVED, S.NEEDS_HUMAN):  # marked applied or skipped on the page
             del tabs[pk]
             if app.status == S.SUBMITTED:
-                _learn(app, tab, book)
+                learned_any += _learn(app, tab, book)
             app.set_agent(A.IDLE)
-        elif tab.page.is_closed():
+            _close_tab(tab.page)
+        elif tab.page.is_closed() and not tab.sent:
             del tabs[pk]
             learned = _learn(app, tab, book, drafts=False)  # keep what he filled in anyway
+            learned_any += learned
             app.set_agent(A.IDLE, "Tab closed before a confirmation was seen")
             if learned:
                 lines.append(f"- {name}: tab closed, learned {learned} answer(s)")
-        elif forms.submitted(tab.page):
+        elif tab.sent or forms.submitted(tab.page):
             del tabs[pk]
             learned = _learn(app, tab, book)
+            learned_any += learned
+            _close_tab(tab.page)
             app.move_to(S.SUBMITTED, note="Submitted by Nazir from the Apply page")
             app.set_agent(A.IDLE)
             lines.append(
@@ -479,7 +502,24 @@ def serve_once(
                     tab.page.bring_to_front()
                     print("\a", end="", flush=True)
             _note_values(tab)
+    if learned_any:
+        _retry_answered(tabs, book)
     return lines
+
+
+def _retry_answered(tabs: dict, book):
+    """Forms of the automatic batch that waited for an answer Nazir has now given on another form
+    go back in the queue, to be filled and submitted. Forms he has started on are left to him."""
+    for pk, tab in list(tabs.items()):
+        if not tab.auto or not tab.unanswered or tab.touched():
+            continue
+        app = Application.objects.select_related("job__company").get(pk=pk)
+        company, in_india = app.job.company.name, works_from_india(app.job.location)
+        found = [_resolve(book, f, company, in_india) for f in tab.unanswered]
+        if all(r and r.value for r in found):
+            del tabs[pk]
+            app.set_agent(A.AUTO, "Answered on another form: trying again")
+            _close_tab(tab.page)
 
 
 def _enter_emailed_code(app: Application, page: Page, since) -> bool:
@@ -501,6 +541,16 @@ class Tab:
     seen: dict = field(default_factory=dict)  # key -> latest value in that field
     opened: object = field(default_factory=timezone.now)  # codes emailed after this are his
     code_tried: bool = False
+    auto: bool = False  # opened by "Apply to all automatically"
+    unanswered: list = field(default_factory=list)  # required fields with no known answer
+    sent: bool = False  # the confirmation was shown
+
+    def confirmed(self):
+        self.sent = True
+
+    def touched(self) -> bool:
+        """Nazir has put something in this form himself."""
+        return any(not _same(v, self.watch[k].value) for k, v in self.seen.items())
 
     def note(self, fields: list):
         for f in fields:
